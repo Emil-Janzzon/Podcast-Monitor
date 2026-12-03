@@ -9,6 +9,7 @@ can't produce a fake track record. Fix one by hand with
   python -m app.prices --set COMPANY_ID SYMBOL
 """
 import argparse
+import re
 import time
 from datetime import date, datetime, timedelta, timezone
 
@@ -83,6 +84,16 @@ def candidates(ticker, exchange):
             seen.add(s)
             uniq.append(s)
     return uniq
+
+
+_BOND = re.compile(r"\d+(?:[.,]\d+)?\s?%|\bnotes? due\b|\bdue \d{4}\b|\bFRN\b|\bPERP\b|\b\d{2}/PERP\b|"
+                   r"\bbonds?\b|\bdebentures?\b|\bpreferred\b|\bpref\b|\bwarrants?\b|\brights?\b|\bBTA\b|\bTO\d",
+                   re.IGNORECASE)
+
+
+def is_bond(yahoo_name):
+    """Yahoo labels some bonds/prefs/warrants as EQUITY; their names give them away."""
+    return bool(yahoo_name and _BOND.search(yahoo_name))
 
 
 def fetch_chart(symbol, start=None):
@@ -214,6 +225,8 @@ def search_symbol(company, aliases):
             if x.get("quoteType") != ("CRYPTOCURRENCY" if is_crypto else "EQUITY") or exch not in MAIN_EXCHANGES:
                 continue
             yname = x.get("longname") or x.get("shortname") or ""
+            if is_bond(yname) or is_bond(x.get("shortname")):
+                continue
             same_ticker = want_ticker and base_ticker(sym.split(".")[0].replace("-", " ")) == want_ticker
             # the name must match; an equal ticker only ranks higher (the podcast's
             # ticker can be wrong: KLAR on Stockholm is Klaria Pharma, not Klarna)
@@ -236,11 +249,23 @@ def resolve_symbol(company):
         if not rows:
             continue
         yname = " ".join(filter(None, [meta.get("longName"), meta.get("shortName")]))
+        if is_bond(yname):
+            continue
         if sym.endswith("-USD") or strict_name_match(_name_variants(company, aliases), yname):
             return sym
         time.sleep(0.2)
     # wrong or missing ticker from the podcast analysis: search by company name
     return search_symbol(company, aliases)
+
+
+def fix_ticker(company, symbol):
+    """Show the real ticker: 'WESPORT' (guessed in the analysis) -> 'WSG' once WSG.ST is found."""
+    if not symbol or symbol == NONE or symbol.endswith("-USD") or symbol.startswith("^"):
+        return
+    real = symbol.rsplit(".", 1)[0] if "." in symbol else symbol
+    real = real.replace("-", " ")
+    if not company.ticker or base_ticker(company.ticker) != base_ticker(real):
+        company.ticker = real
 
 
 def _store(db, symbol, rows):
@@ -273,8 +298,7 @@ def update_prices(recheck=False, verbose=True):
                 sym = resolve_symbol(c)
                 c.yahoo_symbol = sym or NONE
                 c.price_checked_at = now
-                if sym and not c.ticker and not sym.endswith("-USD"):
-                    c.ticker = sym.rsplit(".", 1)[0].replace("-", " ")
+                fix_ticker(c, sym)
                 db.commit()
                 if verbose:
                     print(f"[prices] {c.name} ({c.ticker}) -> {sym or 'no price found'}")
