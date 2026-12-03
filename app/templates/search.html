@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% from "macros.html" import podcast_select with context %}
+{% block title %}Sök{% endblock %}
+{% block content %}
+<div class="hero"><h1>Sök i transkriberingar</h1><p class="muted">Hitta allt som sagts om ett bolag, en person eller ett ämne.</p></div>
+<form class="filters bar">
+  <input name="q" value="{{ q }}" placeholder="t.ex. Evolution, utdelning, Kenneth Dart…" autofocus>
+  {{ podcast_select(podcasts, podcast) }}
+  <button>Sök</button>
+</form>
+{% if q %}<p class="muted">Träffar i {{ results|length }} avsnitt{% if results|length == 40 %} (visar 40 senaste){% endif %}</p>{% endif %}
+{% for r in results %}
+<div class="panel search-hit">
+  <a href="{{ url_for('episode_page', episode_id=r.id) }}"><span class="kicker">{{ r.podcast }} · {{ r.date_label }}</span><h3>{{ r.title }}</h3></a>
+  <span class="muted small">{{ r.total }} träffar</span>
+  {% for h in r.hits %}<p>{% if h.ts %}<span class="ts">{{ h.ts }}</span>{% endif %}{{ h.text|highlight(q) }}</p>{% endfor %}
+</div>
+{% endfor %}
+{% endblock %}

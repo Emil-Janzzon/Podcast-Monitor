@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% from "macros.html" import episode_card, podcast_select with context %}
+{% block title %}Avsnitt{% endblock %}
+{% block content %}
+<div class="hero"><h1>Avsnitt</h1></div>
+<form class="filters bar">
+  <input name="q" value="{{ q }}" placeholder="Sök i titel och sammanfattning…">
+  {{ podcast_select(podcasts, podcast) }}
+  <select name="typ" onchange="this.form.submit()">
+    <option value="">Alla typer</option>
+    {% for k, v in TYPE.items() %}<option value="{{ k }}" {{ 'selected' if etype == k }}>{{ v }}</option>{% endfor %}
+  </select>
+  <button>Filtrera</button>
+</form>
+<div class="eplist">
+  {% for e in episodes %}{{ episode_card(e) }}{% else %}<p class="muted">Inga avsnitt matchar.</p>{% endfor %}
+</div>
+<div class="pager">
+  {% if page > 1 %}<a href="{{ url_with(sida=page-1) }}">← Nyare</a>{% endif %}
+  {% if episodes|length == 25 %}<a href="{{ url_with(sida=page+1) }}">Äldre →</a>{% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Podcast Monitor{% endblock %} · Podcast Monitor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Source+Serif+4:opsz,wght@8..60,400;8..60,500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header class="topbar">
+  <div class="wrap topbar-inner">
+    <a class="brand" href="{{ url_for('home') }}"><span class="brand-mark">◉</span> Podcast Monitor</a>
+    <nav>
+      <a href="{{ url_for('home') }}" class="{{ 'on' if nav == 'home' }}">Översikt</a>
+      <a href="{{ url_for('weeks') }}" class="{{ 'on' if nav in ('weeks','week_page') }}">Veckobrev</a>
+      <a href="{{ url_for('episode_list') }}" class="{{ 'on' if nav in ('episode_list','episode_page') }}">Avsnitt</a>
+      <a href="{{ url_for('company_list') }}" class="{{ 'on' if nav in ('company_list','company_page','duplicates') }}">Bolag</a>
+      <a href="{{ url_for('track') }}" class="{{ 'on' if nav == 'track' }}">Track record</a>
+      <a href="{{ url_for('search') }}" class="{{ 'on' if nav == 'search' }}">Sök</a>
+      <a href="{{ url_for('status') }}" class="{{ 'on' if nav == 'status' }}">Status</a>
+    </nav>
+    <form class="quicksearch" action="{{ url_for('company_list') }}">
+      <input name="q" placeholder="Sök bolag…" autocomplete="off">
+    </form>
+  </div>
+</header>
+<main class="wrap">
+{% block content %}{% endblock %}
+</main>
+{% block player %}{% endblock %}
+<script>
+// Play buttons: jump the page's audio player to a timestamp.
+document.addEventListener('click', function (ev) {
+  const btn = ev.target.closest('[data-t]');
+  if (!btn) return;
+  const player = document.getElementById('player');
+  if (!player) return;
+  ev.preventDefault(); ev.stopPropagation();
+  document.body.classList.add('has-player');
+  player.currentTime = parseInt(btn.dataset.t, 10);
+  player.play();
+});
+</script>
+</body>
+</html>

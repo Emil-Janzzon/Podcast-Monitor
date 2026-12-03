@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% from "macros.html" import company_card, section with context %}
+{% block title %}{{ e.title }}{% endblock %}
+{% block content %}
+<a class="back" href="{{ url_for('episode_list') }}">← Avsnitt · {{ e.date_label }}</a>
+<article class="episode">
+  <div class="epcard-top">
+    <span class="kicker">{{ e.podcast }}</span>
+    {% if d.type %}<span class="type t-{{ d.type }}">{{ TYPE.get(d.type, d.type) }}</span>{% endif %}
+    {% if e.duration_seconds %}<span class="kicker muted">{{ (e.duration_seconds // 60) }} min</span>{% endif %}
+    {% if d.guests %}<span class="kicker muted">Gäst: {{ d.guests|join(', ') }}</span>{% endif %}
+  </div>
+  <h1 class="ep-title">{{ e.title }}</h1>
+  {% if audio %}<button class="listen" data-t="0">▶ Lyssna</button>{% endif %}
+  <hr>
+
+  {% if e.status != 'done' %}
+    <p class="notice">Avsnittet är inte färdiganalyserat ännu (status: {{ e.status }}).
+    {% if e.error_message %}<br><code>{{ e.error_message }}</code>{% endif %}</p>
+  {% endif %}
+
+  <div class="prose">{% for p in d.summary %}<p>{{ p }}</p>{% endfor %}</div>
+
+  {% set tips_block %}
+    {% if d.tips %}
+    <section>{{ section(d.tips|length ~ " tips från avsnittet") }}
+      <ol class="numbered">{% for t in d.tips %}<li>{{ t }}</li>{% endfor %}</ol></section>
+    {% endif %}
+  {% endset %}
+  {% set takeaways_block %}
+    {% if d.takeaways %}
+    <section>{{ section(d.takeaways|length ~ " saker vi tar med oss") }}
+      <ol class="numbered">{% for t in d.takeaways %}<li>{{ t }}</li>{% endfor %}</ol></section>
+    {% endif %}
+  {% endset %}
+  {% set companies_block %}
+    {% if d.mentions %}
+    <section>
+      {{ section("Nämnda bolag (" ~ d.mentions|length ~ ")") }}
+      <p class="hint">Klicka på ett bolag för detaljer{% if audio %} · ▶ spelar från tidpunkten{% endif %}</p>
+      {% for m in d.mentions %}{{ company_card(m, has_audio=audio is not none, open=m.importance == 3) }}{% endfor %}
+    </section>
+    {% endif %}
+  {% endset %}
+
+  {% if d.type in ('intervju', 'tema') %}
+    {{ tips_block }}{{ takeaways_block }}{{ companies_block }}
+  {% else %}
+    {{ takeaways_block }}{{ companies_block }}{{ tips_block }}
+  {% endif %}
+
+  {% if e.description %}
+  <section>
+    {{ section("Avsnittsbeskrivning") }}
+    <details class="transcript">
+      <summary>Visa poddens egen beskrivning</summary>
+      <div class="shownotes">{% for line in e.description.split('\n') %}<p>{{ line }}</p>{% endfor %}</div>
+    </details>
+  </section>
+  {% endif %}
+
+  {% if d.transcript %}
+  <section>
+    {{ section("Transkribering") }}
+    <details class="transcript">
+      <summary>Visa transkribering{% if d.model %} <span class="muted">({{ d.model }})</span>{% endif %}</summary>
+      <input class="tfilter" placeholder="Filtrera rader…" oninput="filterT(this.value)">
+      <div id="tlines">
+      {% for l in d.transcript %}<p>{% if l.ts %}<a href="#" class="tsl" {% if audio %}data-t="{{ l.sec }}"{% endif %}>{{ l.ts }}</a>{% endif %}<span>{{ l.text }}</span></p>{% endfor %}
+      </div>
+    </details>
+  </section>
+  {% endif %}
+
+  <p class="footnote">
+    {% if d.ads %}Reklam/promo som ignorerades: {% for a in d.ads %}<a href="#" {% if audio and a.sec is not none %}data-t="{{ a.sec }}"{% endif %}>{{ a.start }}{% if a.end %}–{{ a.end }}{% endif %}</a>{% if a.what %} ({{ a.what }}){% endif %}{{ ', ' if not loop.last }}{% endfor %}.{% endif %}
+    {% if d.ads_cut %}Bortklippt lokalt före analys: {% for a, b in d.ads_cut %}{{ a }}–{{ b }}{{ ', ' if not loop.last }}{% endfor %}.{% endif %}
+    {% if d.usage and d.usage.est_cost_usd is defined %} Analyskostnad ≈ ${{ '%.4f'|format(d.usage.est_cost_usd) }}.{% endif %}
+  </p>
+</article>
+<script>
+function filterT(q){ q=q.toLowerCase(); document.querySelectorAll('#tlines p').forEach(p=>{p.style.display=p.textContent.toLowerCase().includes(q)?'':'none';}); }
+</script>
+{% endblock %}
+{% block player %}
+{% if audio %}
+<div class="playerbar"><div class="wrap"><span class="muted">{{ e.title }}</span><audio id="player" controls preload="none" src="{{ audio }}"></audio></div></div>
+{% endif %}
+{% endblock %}

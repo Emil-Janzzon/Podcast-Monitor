@@ -1,0 +1,29 @@
+# Secrets – your DeepSeek key lives here. Copy .env.example to .env.
+.env
+.env.*
+!.env.example
+
+# Everything the pipeline downloads or generates (audio, transcripts, database)
+data/
+logs/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.part
+*.mp3
+*.m4a
+
+# Python
+venv/
+.venv/
+__pycache__/
+*.pyc
+
+# Local backups and editor/tool settings
+_backup*/
+.claude/
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini

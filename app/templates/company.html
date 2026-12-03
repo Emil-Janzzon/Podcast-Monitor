@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% from "macros.html" import avatar_box, badge, company_card, section, conv, ret with context %}
+{% block title %}{{ c.name }}{% endblock %}
+{% block content %}
+<a class="back" href="{{ url_for('company_list') }}">← Bolag</a>
+<div class="company-head">
+  {{ avatar_box(c.name, 'xl') }}
+  <div>
+    <h1>{{ c.name }}</h1>
+    <p class="muted mono">
+      {% if c.ticker %}{{ c.ticker }}{% endif %}{% if c.exchange %} · {{ c.exchange }}{% endif %}
+      {% if c.listed == 0 and not c.ticker %}Onoterat{% endif %}
+      {% if c.aliases %} · även: {{ c.aliases|join(', ') }}{% endif %}
+      {% if price %} · {{ price.symbol }} {{ '%.2f'|format(price.close) }} ({{ price.day }}){% endif %}
+    </p>
+  </div>
+  <div class="company-badge">{{ badge(d.sentiment) }}</div>
+</div>
+<div class="stats">
+  <div><b>{{ d.mentions|length }}</b><span>avsnitt</span></div>
+  <div><b class="pos">{{ d.pos }}</b><span>positiva</span></div>
+  <div><b class="neg">{{ d.neg }}</b><span>negativa</span></div>
+  <div><b>{{ d.neu }}</b><span>neutrala/blandade</span></div>
+  {% set first = returns.values()|selectattr('ret', 'ne', none)|list|last %}
+  {% if first %}<div><b>{{ ret(first.ret) }}</b><span>sedan första omnämnandet ({{ first.date_label }}) · {{ first.bench }} {{ pct(first.bench_ret) }}</span></div>{% endif %}
+</div>
+{% if d.podcasts %}<p class="muted">Nämnt i: {{ d.podcasts|join(' · ') }}</p>{% endif %}
+
+{% if playlist %}
+<section>
+  {{ section("Lyssna på alla diskussioner") }}
+  <div class="panel playlist">
+    <button class="listen" id="pl-play">▶ Spela alla ({{ playlist|length }})</button>
+    <ol id="pl-list">
+      {% for p in playlist %}
+      <li data-i="{{ loop.index0 }}"><span class="mono muted">{{ p.ts }}</span> {{ p.label }} — {{ p.title }}
+        <span class="muted small">({{ ((p.end - p.start) / 60)|round(1) }} min)</span></li>
+      {% endfor %}
+    </ol>
+  </div>
+</section>
+{% endif %}
+
+<section>
+  {{ section("Alla omnämnanden") }}
+  <div class="timeline">
+    {% for m in d.mentions %}{{ company_card(m, show_episode=True, open=loop.index <= 2, perf=returns.get(m.episode_id)) }}{% endfor %}
+  </div>
+</section>
+{% endblock %}
+{% block player %}
+{% if playlist %}
+<div class="playerbar"><div class="wrap"><span class="muted" id="pl-now">{{ c.name }}</span>
+  <button id="pl-prev" title="Föregående">⏮</button><button id="pl-next" title="Nästa">⏭</button>
+  <audio id="pl-audio" controls preload="none"></audio></div></div>
+<script>
+(function () {
+  const items = {{ playlist|tojson }};
+  const audio = document.getElementById('pl-audio');
+  const now = document.getElementById('pl-now');
+  const rows = document.querySelectorAll('#pl-list li');
+  let i = -1;
+  function play(n) {
+    if (n < 0 || n >= items.length) { audio.pause(); return; }
+    i = n;
+    const it = items[i];
+    document.body.classList.add('has-player');
+    rows.forEach((r, k) => r.classList.toggle('on', k === i));
+    now.textContent = (i + 1) + '/' + items.length + ' · ' + it.label;
+    const go = () => { audio.currentTime = it.start; audio.play(); };
+    if (audio.dataset.src !== it.src) {
+      audio.dataset.src = it.src; audio.src = it.src;
+      audio.addEventListener('loadedmetadata', go, { once: true });
+      audio.load();
+    } else { go(); }
+  }
+  audio.addEventListener('timeupdate', () => {
+    if (i >= 0 && audio.currentTime >= items[i].end) play(i + 1);
+  });
+  audio.addEventListener('ended', () => play(i + 1));
+  document.getElementById('pl-play').onclick = () => play(0);
+  document.getElementById('pl-next').onclick = () => play(i + 1);
+  document.getElementById('pl-prev').onclick = () => play(Math.max(0, i - 1));
+  rows.forEach((r, k) => r.addEventListener('click', () => play(k)));
+})();
+</script>
+{% endif %}
+{% endblock %}

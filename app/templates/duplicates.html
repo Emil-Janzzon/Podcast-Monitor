@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% from "macros.html" import section with context %}
+{% block title %}Dubletter{% endblock %}
+{% block content %}
+<a class="back" href="{{ url_for('company_list') }}">← Bolag</a>
+<div class="hero"><div><h1>Dubletter</h1>
+  <p class="muted">Samma bolag under olika aktieslag eller stavningar (t.ex. FLAT och FLAT B) slås ihop till ett,
+    så att sidan och track recordet samlas på ett ställe. Nya avsnitt matchas automatiskt.</p></div></div>
+{% if msg %}<p class="notice ok">{{ msg }}</p>{% endif %}
+
+{% if groups %}
+<div class="section-row">{{ section(groups|length ~ " troliga dubletter") }}
+  <form method="post"><input type="hidden" name="all" value="1"><button>Slå ihop alla</button></form></div>
+<div class="panel">
+<table class="ctable"><tbody>
+{% for g in groups %}
+  {% for c in g[1:] %}
+  <tr class="static">
+    <td><b>{{ g[0].name }}</b> <span class="ticker">{{ g[0].ticker or '–' }}</span> <span class="muted small">#{{ g[0].id }} {{ g[0].exchange or '' }}</span></td>
+    <td class="muted">←</td>
+    <td>{{ c.name }} <span class="ticker">{{ c.ticker or '–' }}</span> <span class="muted small">#{{ c.id }} {{ c.exchange or '' }}</span></td>
+    <td class="num"><form method="post"><input type="hidden" name="keep" value="{{ g[0].id }}"><input type="hidden" name="drop" value="{{ c.id }}"><button>Slå ihop</button></form></td>
+  </tr>
+  {% endfor %}
+{% endfor %}
+</tbody></table>
+</div>
+{% else %}
+<p class="notice ok">Inga troliga dubletter hittades.</p>
+{% endif %}
+
+{{ section("Slå ihop två bolag för hand") }}
+<form method="post" class="filters bar">
+  <select name="drop"><option value="">Bolag som ska försvinna…</option>
+    {% for c in companies %}<option value="{{ c.id }}">{{ c.name }}{% if c.ticker %} ({{ c.ticker }}){% endif %}</option>{% endfor %}</select>
+  <span class="muted">in i</span>
+  <select name="keep"><option value="">Bolag som ska behållas…</option>
+    {% for c in companies %}<option value="{{ c.id }}">{{ c.name }}{% if c.ticker %} ({{ c.ticker }}){% endif %}</option>{% endfor %}</select>
+  <button>Slå ihop</button>
+</form>
+{% endblock %}

@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% from "macros.html" import section with context %}
+{% block title %}Status{% endblock %}
+{% block content %}
+<div class="hero"><h1>Status</h1></div>
+{% if requeued %}<p class="notice ok">{{ requeued }} avsnitt lades tillbaka i kön. Kör <code>python -m app.backfill</code> för att bearbeta dem.</p>{% endif %}
+<div class="stats">
+  <div><b>{{ stats.episodes }}</b><span>avsnitt totalt</span></div>
+  <div><b>{{ stats.done }}</b><span>klara</span></div>
+  <div><b>{{ stats.queued }}</b><span>i kö</span></div>
+  <div class="{{ 'warn' if stats.errors }}"><b>{{ stats.errors }}</b><span>fel</span></div>
+  {% if s.cost %}<div><b>${{ '%.2f'|format(s.cost.total) }}</b><span>DeepSeek totalt (≈${{ '%.4f'|format(s.cost.avg) }}/avsnitt)</span></div>{% endif %}
+</div>
+{{ section("Per podd") }}
+<div class="panel">
+<table class="ctable">
+  <thead><tr><th>Podd</th>{% for st in ['discovered','downloaded','transcribed','done','error','skipped'] %}<th class="num">{{ {'discovered':'Hittade','downloaded':'Nedladdade','transcribed':'Transkriberade','done':'Klara','error':'Fel','skipped':'Äldre (hoppas över)'}[st] }}</th>{% endfor %}</tr></thead>
+  <tbody>
+  {% for pod, counts in s.table.items() %}
+  <tr><td>{{ pod }}</td>{% for st in ['discovered','downloaded','transcribed','done','error','skipped'] %}<td class="num {{ 'neg' if st == 'error' and counts.get(st) }}">{{ counts.get(st, 0) }}</td>{% endfor %}</tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% if s.errors %}
+<div class="section-row">{{ section("Fel") }}
+<form method="post"><button>↻ Försök igen med alla</button></form></div>
+<div class="panel">
+<table class="ctable">
+  <tbody>
+  {% for e in s.errors %}<tr><td class="muted small">#{{ e.id }}</td><td>{{ e.podcast }} — {{ e.title }}</td><td class="err">{{ e.error_message }}</td></tr>{% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}
+<p class="muted small">Bearbeta kön: <code>python -m app.backfill --batch-size 5</code> · Webbsidan uppdateras när du laddar om.</p>
+{% endblock %}

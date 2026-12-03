@@ -1,0 +1,118 @@
+{% macro avatar_box(name, size='') -%}
+<span class="avatar {{ size }}" style="--av: {{ avatar(name) }}">{{ (name or '?')[0]|upper }}</span>
+{%- endmacro %}
+
+{% macro badge(sentiment) -%}
+<span class="badge s-{{ sentiment }}">{{ SENT.get(sentiment, sentiment)|upper }}</span>
+{%- endmacro %}
+
+{% macro dot(sentiment) -%}
+<span class="dot s-{{ sentiment }}"></span><span class="dot-label">{{ SENT.get(sentiment, sentiment) }}</span>
+{%- endmacro %}
+
+{% macro conv(level, label=True) -%}
+{% set level = (level or 3)|round|int %}
+<span class="conv c{{ level }}" title="Övertygelse {{ level }}/5 – {{ CONV.get(level) }}">
+  <span class="conv-bars">{% for i in range(1, 6) %}<i class="{{ 'on' if i <= level }}"></i>{% endfor %}</span>
+  {% if label %}<span class="conv-label">{{ CONV.get(level) }}</span>{% endif %}
+</span>
+{%- endmacro %}
+
+{% macro ret(v, small=False) -%}
+<span class="ret {{ 'pos' if v is not none and v > 0 else ('neg' if v is not none and v < 0 else 'muted') }}{{ ' small' if small }}">{{ pct(v) }}</span>
+{%- endmacro %}
+
+{% macro section(title) -%}
+<h2 class="section"><span></span>{{ title }}</h2>
+{%- endmacro %}
+
+{% macro company_rank(rows, numbered=True) %}
+<ol class="rank">
+{% for r in rows %}
+  <li>
+    <a href="{{ url_for('company_page', company_id=r.id) }}">
+      {% if numbered %}<span class="rank-no">{{ loop.index }}</span>{% endif %}
+      {{ avatar_box(r.name) }}
+      <span class="rank-main">
+        <span class="rank-name">{{ r.name }}{% if r.ticker %} <span class="ticker">{{ r.ticker }}</span>{% endif %}</span>
+        <span class="rank-meta">{{ r.episodes }} {{ 'avsnitt' }} · {{ r.mentions }}× nämnd · senast {{ r.last_label }}</span>
+      </span>
+      <span class="spark" title="{{ r.pos }} positiva · {{ r.neu }} neutrala · {{ r.neg }} negativa">
+        {% set tot = (r.pos or 0) + (r.neu or 0) + (r.neg or 0) %}
+        {% if tot %}<i class="s-positive" style="flex: {{ r.pos or 0 }}"></i><i class="s-neutral" style="flex: {{ r.neu or 0 }}"></i><i class="s-negative" style="flex: {{ r.neg or 0 }}"></i>{% endif %}
+      </span>
+      {{ badge(r.sentiment) }}
+    </a>
+  </li>
+{% else %}
+  <li class="empty">Inga bolag för den här perioden ännu.</li>
+{% endfor %}
+</ol>
+{% endmacro %}
+
+{% macro company_card(m, has_audio=False, show_episode=False, open=False, perf=None) %}
+<details class="ccard" {{ 'open' if open }}>
+  <summary>
+    {% if show_episode %}{{ avatar_box(m.podcast, 'lg') }}{% else %}{{ avatar_box(m.name, 'lg') }}{% endif %}
+    <span class="ccard-head">
+      {% if show_episode %}<span class="ccard-ep">{{ m.date_label }} · {{ m.podcast }}</span>{% endif %}
+      <span class="ccard-name">{{ m.episode_title if show_episode else m.name }}</span>
+      <span class="ccard-meta">
+        {{ conv(m.conviction) }}
+        {% if m.exchange and not show_episode %}<span class="sep">·</span>{{ m.exchange }}{% endif %}
+        {% if m.ticker and not show_episode %}<span class="sep">·</span><span class="ticker">{{ m.ticker }}</span>{% endif %}
+        {% if m.action %}<span class="act act-{{ m.action }}">{{ ACTION[m.action]|upper }}</span>{% endif %}
+        {% if m.importance == 1 %}<span class="passing">i förbigående</span>{% endif %}
+      </span>
+    </span>
+    <span class="ccard-right">
+      {% if perf and perf.ret is not none %}<span class="perf" title="Kursutveckling sedan avsnittet ({{ perf.bench }} {{ pct(perf.bench_ret) }})">{{ ret(perf.ret) }}</span>{% endif %}
+      {% if m.timestamp %}<span class="ts">{{ m.timestamp }}</span>{% endif %}
+      {% if has_audio and m.seconds is not none %}<button class="play" data-t="{{ m.seconds }}" title="Spela härifrån">▶</button>{% endif %}
+      <span class="chev"></span>
+    </span>
+  </summary>
+  <div class="ccard-body">
+    {% if m.points %}<ul class="dash">{% for p in m.points %}<li>{{ p }}</li>{% endfor %}</ul>{% endif %}
+    {% if m.bull or m.bear %}
+    <div class="bullbear">
+      {% if m.bull %}<div><h4 class="bull">Bull</h4>{% for b in m.bull %}<p>{{ b }}</p>{% endfor %}</div>{% endif %}
+      {% if m.bear %}<div><h4 class="bear">Bear</h4>{% for b in m.bear %}<p>{{ b }}</p>{% endfor %}</div>{% endif %}
+    </div>
+    {% endif %}
+    {% if m.valuation %}<p class="valuation"><span>Värdering</span> {{ m.valuation }}</p>{% endif %}
+    {% if m.figures %}<div class="figures">{% for f in m.figures %}<span>{{ f }}</span>{% endfor %}</div>{% endif %}
+    {% if m.watch %}<div class="chips">{% for w in m.watch %}<span class="chip">{{ w }}</span>{% endfor %}</div>{% endif %}
+    {% if m.who %}<p class="who">Uttalat av: {{ m.who }}</p>{% endif %}
+    <div class="ccard-links">
+      {% if show_episode %}<a href="{{ url_for('episode_page', episode_id=m.episode_id) }}">Till avsnittet →</a>
+      {% else %}<a href="{{ url_for('company_page', company_id=m.company_id) }}">Alla omnämnanden av {{ m.ticker or m.name }} →</a>{% endif %}
+    </div>
+  </div>
+</details>
+{% endmacro %}
+
+{% macro episode_card(e) %}
+<a class="epcard" href="{{ url_for('episode_page', episode_id=e.id) }}">
+  <div class="epcard-top">
+    <span class="kicker">{{ e.podcast }}</span>
+    <span class="kicker muted">{{ e.date_label }}</span>
+    {% if e.episode_type %}<span class="type t-{{ e.episode_type }}">{{ TYPE.get(e.episode_type, e.episode_type) }}</span>{% endif %}
+  </div>
+  <h3>{{ e.title }}</h3>
+  {% if e.teaser %}<p>{{ e.teaser }}</p>{% endif %}
+  {% if e.companies %}
+  <div class="mini-companies">
+    {% for c in e.companies[:10] %}<span><i class="dot s-{{ c.sentiment }}"></i>{{ c.name }}</span>{% endfor %}
+    {% if e.companies|length > 10 %}<span class="muted">+{{ e.companies|length - 10 }}</span>{% endif %}
+  </div>
+  {% endif %}
+</a>
+{% endmacro %}
+
+{% macro podcast_select(podcasts, current, extra_hidden={}) %}
+<select name="podcast" onchange="this.form.submit()">
+  <option value="">Alla poddar</option>
+  {% for p in podcasts %}<option value="{{ p.id }}" {{ 'selected' if current == p.id }}>{{ p.name }}</option>{% endfor %}
+</select>
+{% endmacro %}

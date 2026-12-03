@@ -1,0 +1,8 @@
+feedparser
+httpx
+faster-whisper>=1.1
+sqlalchemy>=2.0
+python-dotenv
+openai>=1.40
+tqdm
+flask>=3.0

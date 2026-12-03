@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% from "macros.html" import section, avatar_box with context %}
+{% block title %}Veckobrev {{ week }}{% endblock %}
+{% block content %}
+<div class="hero">
+  <div>
+    <span class="kicker">Veckobrev · {{ week }} · {{ d.episode_count }} avsnitt</span>
+    <h1 class="ep-title">{{ b.headline or ('Vecka ' ~ week) }}</h1>
+  </div>
+  {% if briefs|length > 1 %}
+  <form class="filters"><select onchange="location.href=this.value">
+    {% for w in briefs %}<option value="{{ url_for('week_page', week=w.week) }}" {{ 'selected' if w.week == week }}>{{ w.week }} ({{ w.episode_count }} avsnitt)</option>{% endfor %}
+  </select></form>
+  {% endif %}
+</div>
+
+{% macro cname(n) -%}
+{% if d.company_ids.get(n) %}<a class="clink" href="{{ url_for('company_page', company_id=d.company_ids[n]) }}">{{ n }}</a>{% else %}{{ n }}{% endif %}
+{%- endmacro %}
+
+<div class="prose">{% for p in (b.overview or '').split('\n\n') if p.strip() %}<p>{{ p }}</p>{% endfor %}</div>
+
+{% if b.companies %}
+<section>{{ section("Veckans bolag") }}
+  <div class="panel">
+  <table class="ctable"><tbody>
+  {% for c in b.companies %}
+    <tr class="static"><td style="width: 26%"><span class="cell-name">{{ avatar_box(c.name, 'sm') }} {{ cname(c.name) }}</span>
+      <div class="muted small">{{ (c.podcasts or [])|join(' · ') }}</div></td>
+      <td style="width: 12%"><span class="badge s-{{ {'positiv':'positive','negativ':'negative','delad':'mixed'}.get(c.consensus, 'neutral') }}">{{ (c.consensus or 'neutral')|upper }}</span></td>
+      <td>{{ c.text }}</td></tr>
+  {% endfor %}
+  </tbody></table>
+  </div>
+</section>
+{% endif %}
+
+<div class="grid-2">
+  {% if b.themes %}
+  <section>{{ section("Teman") }}
+    {% for t in b.themes %}<div class="brief-item"><h4>{{ t.title }}</h4><p>{{ t.text }}</p></div>{% endfor %}
+  </section>
+  {% endif %}
+  {% if b.disagreements %}
+  <section>{{ section("Oense") }}
+    {% for t in b.disagreements %}<div class="brief-item"><h4>{{ cname(t.name) }}</h4><p>{{ t.text }}</p></div>{% endfor %}
+  </section>
+  {% endif %}
+  {% if b.trades %}
+  <section>{{ section("Affärer i poddarna") }}
+    {% for t in b.trades %}<div class="brief-item"><h4>{{ cname(t.name) }}
+      <span class="act act-{{ {'köpt':'bought','sålt':'sold','äger':'owns','blankar':'short'}.get(t.action, 'owns') }}">{{ (t.action or '')|upper }}</span></h4>
+      <p>{{ t.text }} <span class="muted">— {{ t.podcast }}{% if t.who %}, {{ t.who }}{% endif %}</span></p></div>{% endfor %}
+  </section>
+  {% endif %}
+  {% if b.new_ideas %}
+  <section>{{ section("Nya idéer") }}
+    {% for t in b.new_ideas %}<div class="brief-item"><h4>{{ cname(t.name) }}</h4><p>{{ t.text }} <span class="muted">— {{ t.podcast }}</span></p></div>{% endfor %}
+  </section>
+  {% endif %}
+</div>
+
+{% if b.watch %}
+<section>{{ section("Att bevaka") }}
+  <div class="chips">{% for w in b.watch %}<span class="chip">{{ w }}</span>{% endfor %}</div>
+</section>
+{% endif %}
+<p class="footnote">Skrivet av DeepSeek utifrån veckans avsnittsanalyser{% if b._usage and b._usage.est_cost_usd is defined %} · ≈ ${{ '%.4f'|format(b._usage.est_cost_usd) }}{% endif %}.
+  Uppdateras automatiskt när fler avsnitt från veckan analyseras.</p>
+{% endblock %}

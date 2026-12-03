@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% from "macros.html" import avatar_box, badge, podcast_select, conv with context %}
+{% block title %}Bolag{% endblock %}
+{% block content %}
+<div class="hero"><h1>Bolag</h1><p class="muted">{{ rows|length }} bolag · <a class="more" href="{{ url_for('duplicates') }}">Dubletter →</a></p></div>
+<form class="filters bar">
+  <input name="q" value="{{ q }}" placeholder="Sök bolag eller ticker…">
+  {{ podcast_select(podcasts, podcast) }}
+  <select name="days" onchange="this.form.submit()">
+    {% for d, label in PERIODS %}<option value="{{ d }}" {{ 'selected' if days == d }}>{{ label }}</option>{% endfor %}
+  </select>
+  <select name="sentiment" onchange="this.form.submit()">
+    <option value="">Alla sentiment</option>
+    {% for k, v in SENT.items() %}<option value="{{ k }}" {{ 'selected' if sentiment == k }}>{{ v }}</option>{% endfor %}
+  </select>
+  <select name="sort" onchange="this.form.submit()">
+    <option value="episodes" {{ 'selected' if sort == 'episodes' }}>Mest nämnda</option>
+    <option value="latest" {{ 'selected' if sort == 'latest' }}>Senast nämnda</option>
+    <option value="name" {{ 'selected' if sort == 'name' }}>Namn A–Ö</option>
+  </select>
+  <label class="check"><input type="checkbox" name="noterade" value="1" {{ 'checked' if listed }} onchange="this.form.submit()"> Bara noterade</label>
+</form>
+<div class="panel">
+<table class="ctable">
+  <thead><tr><th>Bolag</th><th class="num">Avsnitt</th><th class="num">Poddar</th><th>Sentiment</th><th>Övertygelse</th><th class="num">+ / − </th><th>Senast</th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+  <tr onclick="location.href='{{ url_for('company_page', company_id=r.id) }}'">
+    <td><span class="cell-name">{{ avatar_box(r.name, 'sm') }} {{ r.name }} {% if r.ticker %}<span class="ticker">{{ r.ticker }}</span>{% elif r.listed == 0 %}<span class="muted small">onoterat</span>{% endif %}</span></td>
+    <td class="num">{{ r.episodes }}</td>
+    <td class="num">{{ r.podcasts }}</td>
+    <td>{{ badge(r.sentiment) }}</td>
+    <td>{{ conv(r.conviction, label=False) }} <span class="muted small">{{ '%.1f'|format(r.conviction or 3) }}</span></td>
+    <td class="num"><span class="pos">{{ r.pos }}</span> / <span class="neg">{{ r.neg }}</span></td>
+    <td class="muted">{{ r.last_label }}</td>
+  </tr>
+  {% else %}
+  <tr><td colspan="7" class="muted">Inga bolag matchar.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock %}

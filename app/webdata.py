@@ -1,0 +1,618 @@
+"""Read-only queries for the website (plain sqlite3, no SQLAlchemy needed)."""
+import json
+import os
+import re
+import sqlite3
+from datetime import date, datetime, timedelta
+
+MONTHS = ["jan.", "feb.", "mars", "apr.", "maj", "juni", "juli", "aug.", "sep.", "okt.", "nov.", "dec."]
+SENT_LABEL = {"positive": "Positiv", "negative": "Negativ", "neutral": "Neutral", "mixed": "Blandad"}
+ACTION_LABEL = {"bought": "Köpt", "sold": "Sålt", "owns": "Äger", "short": "Blankar"}
+TYPE_LABEL = {"aktiesnack": "Aktiesnack", "intervju": "Intervju", "tema": "Tema", "blandat": "Blandat"}
+CONV_LABEL = {1: "Mycket negativ", 2: "Skeptisk", 3: "Neutral", 4: "Positiv", 5: "Stark köpvilja"}
+SENT_CONVICTION = {"positive": 4, "negative": 2, "neutral": 3, "mixed": 3}
+NO_SYMBOL = "-"
+NORDIC_SUFFIXES = (".ST", ".OL", ".CO", ".HE")
+
+
+# ---------------------------------------------------------------- helpers
+
+def connect(db_file):
+    conn = sqlite3.connect(db_file, timeout=30, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout=30000")
+    return conn
+
+
+def has_tables(conn):
+    have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    return {"episodes", "podcasts", "companies", "episode_company_mentions"} <= have
+
+
+def columns(conn, table):
+    return {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+
+
+def loads(s, default=None):
+    if not s or not isinstance(s, str):
+        return default
+    try:
+        return json.loads(s)
+    except json.JSONDecodeError:
+        return default
+
+
+def to_date(v):
+    if not v:
+        return None
+    if isinstance(v, (date, datetime)):
+        return v if isinstance(v, date) else v.date()
+    try:
+        return datetime.fromisoformat(str(v)[:19]).date()
+    except ValueError:
+        return None
+
+
+def sv_date(v, with_year=None):
+    d = to_date(v)
+    if not d:
+        return ""
+    if with_year is None:
+        with_year = d.year != date.today().year
+    return f"{d.day} {MONTHS[d.month - 1]}" + (f" {d.year}" if with_year else "")
+
+
+def fmt_ts(seconds):
+    seconds = int(seconds or 0)
+    h, rem = divmod(seconds, 3600)
+    m, s = divmod(rem, 60)
+    return f"{h:d}:{m:02d}:{s:02d}" if h else f"{m:02d}:{s:02d}"
+
+
+def ts_seconds(ts):
+    if not ts or not re.fullmatch(r"\d{1,2}(:\d{2}){1,2}", str(ts).strip()):
+        return None
+    p = [int(x) for x in str(ts).strip().split(":")]
+    return p[0] * 60 + p[1] if len(p) == 2 else p[0] * 3600 + p[1] * 60 + p[2]
+
+
+def overall_sentiment(pos, neg, neu):
+    """One label for a company across several mentions."""
+    total = pos + neg + neu
+    if not total:
+        return "neutral"
+    if pos and neg and min(pos, neg) / max(pos, neg) >= 0.6:
+        return "mixed"
+    if pos > neg and pos >= 0.4 * total:
+        return "positive"
+    if neg > pos and neg >= 0.4 * total:
+        return "negative"
+    return "neutral"
+
+
+def _since(days):
+    return (date.today() - timedelta(days=days)).isoformat() if days else None
+
+
+def _where(podcast_id=None, days=None, alias="e"):
+    w, p = [], []
+    if podcast_id:
+        w.append(f"{alias}.podcast_id = ?")
+        p.append(podcast_id)
+    if days:
+        w.append(f"date({alias}.published_at) >= date(?)")
+        p.append(_since(days))
+    return w, p
+
+
+def _conv_sql(conn, alias="m"):
+    """SQL for a mention's 1-5 conviction (older rows: derived from sentiment)."""
+    from_sent = (f"CASE {alias}.sentiment WHEN 'positive' THEN 4 WHEN 'negative' THEN 2 ELSE 3 END")
+    if "conviction" in columns(conn, "episode_company_mentions"):
+        return f"COALESCE({alias}.conviction, {from_sent})"
+    return from_sent
+
+
+def _mention_dict(r):
+    notes = loads(r["notes_json"], {}) or {}
+    keys = r.keys()
+    action = (r["action"] if "action" in keys else None) or notes.get("action")
+    importance = (r["importance"] if "importance" in keys else None) or notes.get("importance") or 2
+    ts = r["first_mention_at"] or notes.get("timestamp")
+    points = notes.get("points") or ([notes["notes"]] if notes.get("notes") else [])
+    sentiment = r["sentiment"] or "neutral"
+    conviction = (r["conviction"] if "conviction" in keys else None) or notes.get("conviction") \
+        or SENT_CONVICTION.get(sentiment, 3)
+    return {
+        "conviction": int(conviction), "figures": notes.get("figures") or [],
+        "company_id": r["company_id"], "name": r["company"], "ticker": r["ticker"],
+        "exchange": r["exchange"] if "exchange" in keys else notes.get("exchange"),
+        "sentiment": r["sentiment"] or "neutral", "action": action if action in ACTION_LABEL else None,
+        "importance": importance, "timestamp": ts, "seconds": ts_seconds(ts),
+        "mention_count": r["mention_count"] or 1, "who": notes.get("who"),
+        "points": points, "bull": notes.get("bull") or [], "bear": notes.get("bear") or [],
+        "valuation": notes.get("valuation"), "watch": notes.get("watch") or [],
+        "quote": notes.get("quote"),
+    }
+
+
+# ---------------------------------------------------------------- queries
+
+def podcasts(conn):
+    return [dict(r) for r in conn.execute(
+        """SELECT p.id, p.name, COUNT(e.id) AS episodes,
+                  SUM(e.status = 'done') AS done, MAX(e.published_at) AS latest
+           FROM podcasts p LEFT JOIN episodes e ON e.podcast_id = p.id
+           GROUP BY p.id ORDER BY p.name""")]
+
+
+def stats(conn, days=None):
+    w, p = _where(days=days)
+    where = "WHERE " + " AND ".join(w) if w else ""
+    r = conn.execute(f"""SELECT COUNT(*) AS episodes, SUM(e.status='done') AS done,
+                         SUM(e.status IN ('discovered','downloaded','transcribed')) AS queued,
+                         SUM(e.status='error') AS errors FROM episodes e {where}""", p).fetchone()
+    c = conn.execute(f"""SELECT COUNT(DISTINCT m.company_id) FROM episode_company_mentions m
+                         JOIN episodes e ON e.id = m.episode_id {where}""", p).fetchone()[0]
+    return {**{k: (r[k] or 0) for k in r.keys()}, "companies": c or 0}
+
+
+def top_companies(conn, days=30, podcast_id=None, listed_only=False, sentiment=None,
+                  q=None, sort="episodes", limit=None):
+    w, p = _where(podcast_id, days)
+    has_listed = "listed" in columns(conn, "companies")
+    if listed_only and has_listed:
+        w.append("(c.listed = 1 OR c.ticker IS NOT NULL)")
+    if q:
+        w.append("(c.name LIKE ? OR c.ticker LIKE ? OR c.aliases_json LIKE ?)")
+        p += [f"%{q}%"] * 3
+    where = "WHERE " + " AND ".join(w) if w else ""
+    order = {"episodes": "episodes DESC, last DESC", "latest": "last DESC, episodes DESC",
+             "name": "c.name COLLATE NOCASE"}.get(sort, "episodes DESC")
+    rows = conn.execute(f"""
+        SELECT c.id, c.name, c.ticker, c.exchange, {"c.listed" if has_listed else "NULL"} AS listed,
+               COUNT(DISTINCT m.episode_id) AS episodes,
+               COUNT(DISTINCT e.podcast_id) AS podcasts,
+               SUM(COALESCE(m.mention_count, 1)) AS mentions,
+               SUM(m.sentiment = 'positive') AS pos,
+               SUM(m.sentiment = 'negative') AS neg,
+               SUM(m.sentiment IN ('neutral', 'mixed')) AS neu,
+               AVG({_conv_sql(conn)}) AS conviction,
+               MAX(e.published_at) AS last
+        FROM companies c
+        JOIN episode_company_mentions m ON m.company_id = c.id
+        JOIN episodes e ON e.id = m.episode_id
+        {where}
+        GROUP BY c.id ORDER BY {order} {"LIMIT ?" if limit else ""}""",
+        p + ([limit] if limit else [])).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["sentiment"] = overall_sentiment(d["pos"] or 0, d["neg"] or 0, d["neu"] or 0)
+        d["last_label"] = sv_date(d["last"])
+        out.append(d)
+    if sentiment:
+        out = [d for d in out if d["sentiment"] == sentiment]
+    return out
+
+
+def episodes(conn, podcast_id=None, days=None, etype=None, q=None, status=("done",), limit=50, offset=0):
+    w, p = _where(podcast_id, days)
+    if status:
+        w.append(f"e.status IN ({','.join('?' * len(status))})")
+        p += list(status)
+    has_type = "episode_type" in columns(conn, "episode_summaries")
+    if etype and has_type:
+        w.append("s.episode_type = ?")
+        p.append(etype)
+    if q:
+        w.append("(e.title LIKE ? OR s.summary_long LIKE ?)")
+        p += [f"%{q}%", f"%{q}%"]
+    where = "WHERE " + " AND ".join(w) if w else ""
+    rows = conn.execute(f"""
+        SELECT e.id, e.title, e.published_at, e.status, e.duration_seconds, p.name AS podcast,
+               s.summary_long, {"s.episode_type" if has_type else "NULL"} AS episode_type
+        FROM episodes e JOIN podcasts p ON p.id = e.podcast_id
+        LEFT JOIN episode_summaries s ON s.episode_id = e.id
+        {where}
+        ORDER BY e.published_at DESC, e.id DESC LIMIT ? OFFSET ?""", p + [limit, offset]).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["date_label"] = sv_date(d["published_at"])
+        summary = (d["summary_long"] or "").split("\n\n")[0]
+        d["teaser"] = summary[:320] + ("…" if len(summary) > 320 else "")
+        d["companies"] = [
+            {"id": m["company_id"], "name": m["name"], "sentiment": m["sentiment"]}
+            for m in conn.execute("""SELECT m.company_id, c.name, m.sentiment FROM episode_company_mentions m
+                                     JOIN companies c ON c.id = m.company_id WHERE m.episode_id = ?
+                                     ORDER BY COALESCE(m.importance, 2) DESC, m.id""", (d["id"],))]
+        out.append(d)
+    return out
+
+
+def episode(conn, episode_id):
+    e = conn.execute("""SELECT e.*, p.name AS podcast FROM episodes e
+                        JOIN podcasts p ON p.id = e.podcast_id WHERE e.id = ?""", (episode_id,)).fetchone()
+    if not e:
+        return None
+    e = dict(e)
+    s = conn.execute("SELECT * FROM episode_summaries WHERE episode_id = ?", (episode_id,)).fetchone()
+    s = dict(s) if s else {}
+    analysis = loads(s.get("analysis_json"), {}) or {}
+    if s and not analysis:  # summaries made by the old version
+        analysis = {"summary": s.get("summary_long", ""),
+                    "takeaways": loads(s.get("key_points_json"), []) or []}
+    mcols = columns(conn, "episode_company_mentions")
+    extra = ", ".join(c for c in ("m.action", "m.importance") if c.split(".")[1] in mcols)
+    rows = conn.execute(f"""
+        SELECT m.*, c.name AS company, c.ticker, c.exchange {"," + extra if extra else ""}
+        FROM episode_company_mentions m JOIN companies c ON c.id = m.company_id
+        WHERE m.episode_id = ? ORDER BY m.id""", (episode_id,)).fetchall()
+    mentions = [_mention_dict(r) for r in rows]
+    mentions.sort(key=lambda m: (m["seconds"] is None, m["seconds"] or 0))
+    t = conn.execute("SELECT model_name, segments_json, raw_text FROM transcripts WHERE episode_id = ?",
+                     (episode_id,)).fetchone()
+    segments = loads(t["segments_json"], []) if t else []
+    e["date_label"] = sv_date(e["published_at"], with_year=True)
+    return {
+        "episode": e,
+        "type": s.get("episode_type") or analysis.get("episode_type"),
+        "summary": [p for p in (analysis.get("summary") or "").split("\n\n") if p.strip()],
+        "takeaways": analysis.get("takeaways") or [],
+        "tips": analysis.get("tips") or [],
+        "guests": analysis.get("guests") or [],
+        "ads": [{"start": a.get("start"), "end": a.get("end"), "what": a.get("what"),
+                 "sec": ts_seconds(a.get("start"))} for a in analysis.get("ads") or []],
+        "ads_cut": [(fmt_ts(a), fmt_ts(b)) for a, b in analysis.get("ads_removed") or []],
+        "usage": analysis.get("_usage"),
+        "mentions": mentions,
+        "transcript": [{"ts": fmt_ts(x.get("start")), "sec": int(x.get("start", 0)), "text": x.get("text", "")}
+                       for x in segments] or ([{"ts": "", "sec": 0, "text": t["raw_text"]}] if t else []),
+        "model": t["model_name"] if t else None,
+    }
+
+
+def company(conn, company_id, days=None):
+    c = conn.execute("SELECT * FROM companies WHERE id = ?", (company_id,)).fetchone()
+    if not c:
+        return None
+    c = dict(c)
+    w, p = _where(days=days)
+    w.append("m.company_id = ?")
+    p.append(company_id)
+    mcols = columns(conn, "episode_company_mentions")
+    extra = ", ".join(x for x in ("m.action", "m.importance") if x.split(".")[1] in mcols)
+    rows = conn.execute(f"""
+        SELECT m.*, c.name AS company, c.ticker, c.exchange, e.title, e.published_at, e.id AS ep_id,
+               pd.name AS podcast {"," + extra if extra else ""}
+        FROM episode_company_mentions m
+        JOIN companies c ON c.id = m.company_id
+        JOIN episodes e ON e.id = m.episode_id
+        JOIN podcasts pd ON pd.id = e.podcast_id
+        WHERE {" AND ".join(w)}
+        ORDER BY e.published_at DESC""", p).fetchall()
+    mentions = []
+    for r in rows:
+        m = _mention_dict(r)
+        m.update(episode_id=r["ep_id"], episode_title=r["title"], podcast=r["podcast"],
+                 date_label=sv_date(r["published_at"]))
+        mentions.append(m)
+    pos = sum(m["sentiment"] == "positive" for m in mentions)
+    neg = sum(m["sentiment"] == "negative" for m in mentions)
+    neu = len(mentions) - pos - neg
+    c["aliases"] = loads(c.get("aliases_json"), []) or []
+    return {"company": c, "mentions": mentions, "pos": pos, "neg": neg, "neu": neu,
+            "sentiment": overall_sentiment(pos, neg, neu),
+            "podcasts": sorted({m["podcast"] for m in mentions})}
+
+
+def search(conn, query, podcast_id=None, days=None, max_episodes=40, max_hits=6):
+    if not query or not query.strip():
+        return []
+    w, p = _where(podcast_id, days)
+    w.append("t.raw_text LIKE ?")
+    p.append(f"%{query.strip()}%")
+    rows = conn.execute(f"""
+        SELECT e.id, e.title, e.published_at, pd.name AS podcast, t.raw_text, t.segments_json
+        FROM transcripts t JOIN episodes e ON e.id = t.episode_id JOIN podcasts pd ON pd.id = e.podcast_id
+        WHERE {" AND ".join(w)} ORDER BY e.published_at DESC LIMIT ?""", p + [max_episodes]).fetchall()
+    pat = re.compile(re.escape(query.strip()), re.IGNORECASE)
+    out = []
+    for r in rows:
+        segs = loads(r["segments_json"], []) or []
+        hits = []
+        for i, s in enumerate(segs):
+            if pat.search(s.get("text", "")):
+                ctx = " ".join(x.get("text", "") for x in segs[max(0, i - 1): i + 2])
+                hits.append({"ts": fmt_ts(s.get("start")), "sec": int(s.get("start", 0)), "text": ctx})
+                if len(hits) >= max_hits:
+                    break
+        if not hits:
+            for m in list(pat.finditer(r["raw_text"]))[:max_hits]:
+                a, b = max(0, m.start() - 160), m.end() + 160
+                hits.append({"ts": "", "sec": None, "text": "…" + r["raw_text"][a:b] + "…"})
+        out.append({"id": r["id"], "title": r["title"], "podcast": r["podcast"],
+                    "date_label": sv_date(r["published_at"]), "total": len(pat.findall(r["raw_text"])),
+                    "hits": hits})
+    return out
+
+
+def pipeline_status(conn):
+    rows = conn.execute("""SELECT p.name AS podcast, e.status, COUNT(*) AS n FROM episodes e
+                           JOIN podcasts p ON p.id = e.podcast_id GROUP BY p.name, e.status""").fetchall()
+    table = {}
+    for r in rows:
+        table.setdefault(r["podcast"], {})[r["status"]] = r["n"]
+    errors = [dict(r) for r in conn.execute(
+        """SELECT e.id, e.title, e.published_at, e.error_message, p.name AS podcast FROM episodes e
+           JOIN podcasts p ON p.id = e.podcast_id WHERE e.status = 'error'
+           ORDER BY e.published_at DESC LIMIT 100""")]
+    cost = None
+    if "analysis_json" in columns(conn, "episode_summaries"):
+        total = 0.0
+        n = 0
+        for (a,) in conn.execute("SELECT analysis_json FROM episode_summaries WHERE analysis_json IS NOT NULL"):
+            u = (loads(a, {}) or {}).get("_usage") or {}
+            if u:
+                total += u.get("est_cost_usd", 0)
+                n += 1
+        cost = {"total": total, "episodes": n, "avg": total / n if n else 0}
+    return {"table": table, "errors": errors, "cost": cost}
+
+
+def retry_errors(conn, project_root):
+    rows = conn.execute("""SELECT e.id, e.audio_path,
+                                  EXISTS(SELECT 1 FROM transcripts t WHERE t.episode_id = e.id) AS has_t
+                           FROM episodes e WHERE e.status = 'error'""").fetchall()
+    for r in rows:
+        if r["has_t"]:
+            new = "transcribed"
+        else:
+            path = r["audio_path"]
+            if path and not os.path.isabs(path):
+                path = os.path.join(project_root, path)
+            new = "downloaded" if path and os.path.exists(path) else "discovered"
+        conn.execute("UPDATE episodes SET status = ?, error_message = NULL WHERE id = ?", (new, r["id"]))
+    conn.commit()
+    return len(rows)
+
+
+def audio_source(conn, episode_id, project_root):
+    r = conn.execute("SELECT audio_path, audio_url FROM episodes WHERE id = ?", (episode_id,)).fetchone()
+    if not r:
+        return None, None
+    path = r["audio_path"]
+    if path and not os.path.isabs(path):
+        path = os.path.join(project_root, path)
+    return (path if path and os.path.exists(path) else None), r["audio_url"]
+
+
+# ---------------------------------------------------------------- prices / track record
+
+def _has_prices(conn):
+    have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    return "prices" in have and "yahoo_symbol" in columns(conn, "companies")
+
+
+def benchmark_for(symbol):
+    return "^OMX" if symbol and symbol.endswith(NORDIC_SUFFIXES) else "^GSPC"
+
+
+BENCH_LABEL = {"^OMX": "OMXS30", "^GSPC": "S&P 500"}
+
+
+class PriceBook:
+    """Closing prices per symbol, with 'first close on or after a day' lookups."""
+
+    def __init__(self, conn, symbols):
+        from bisect import bisect_left
+        self._bisect = bisect_left
+        self.data = {}
+        symbols = {s for s in symbols if s and s != NO_SYMBOL}
+        if not symbols:
+            return
+        q = ",".join("?" * len(symbols))
+        for sym, day, close in conn.execute(
+                f"SELECT symbol, day, close FROM prices WHERE symbol IN ({q}) ORDER BY symbol, day", list(symbols)):
+            days, closes = self.data.setdefault(sym, ([], []))
+            days.append(day)
+            closes.append(close)
+
+    def on_or_after(self, sym, day):
+        if sym not in self.data or not day:
+            return None, None
+        days, closes = self.data[sym]
+        i = self._bisect(days, day)
+        return (days[i], closes[i]) if i < len(days) else (None, None)
+
+    def latest(self, sym):
+        if sym not in self.data or not self.data[sym][0]:
+            return None, None
+        return self.data[sym][0][-1], self.data[sym][1][-1]
+
+
+def _ret(book, sym, day):
+    """Return since `day` (first close on/after it) to the latest close."""
+    d0, p0 = book.on_or_after(sym, day)
+    d1, p1 = book.latest(sym)
+    if not p0 or not p1 or d1 <= d0:
+        return None, d0, p0, p1
+    return p1 / p0 - 1, d0, p0, p1
+
+
+def calls(conn, days=None, podcast_id=None, min_importance=2, company_id=None):
+    """Every opinion on a listed company, with how the stock has done since."""
+    if not _has_prices(conn):
+        return []
+    w, p = _where(podcast_id, days)
+    if company_id:
+        w.append("m.company_id = ?")
+        p.append(company_id)
+    if min_importance and "importance" in columns(conn, "episode_company_mentions"):
+        w.append("COALESCE(m.importance, 2) >= ?")
+        p.append(min_importance)
+    rows = conn.execute(f"""
+        SELECT m.company_id, c.name, c.ticker, c.yahoo_symbol, {_conv_sql(conn)} AS conviction,
+               m.sentiment, m.action, m.notes_json, e.id AS episode_id, e.title, e.published_at,
+               pd.id AS podcast_id, pd.name AS podcast
+        FROM episode_company_mentions m
+        JOIN companies c ON c.id = m.company_id
+        JOIN episodes e ON e.id = m.episode_id
+        JOIN podcasts pd ON pd.id = e.podcast_id
+        {"WHERE " + " AND ".join(w) if w else ""}
+        ORDER BY e.published_at DESC""", p).fetchall()
+    syms = {r["yahoo_symbol"] for r in rows}
+    book = PriceBook(conn, syms | {benchmark_for(s) for s in syms})
+    out = []
+    for r in rows:
+        day = str(r["published_at"] or "")[:10]
+        sym = r["yahoo_symbol"] if r["yahoo_symbol"] != NO_SYMBOL else None
+        ret, d0, p0, p1 = _ret(book, sym, day) if sym else (None, None, None, None)
+        bench = benchmark_for(sym)
+        bret = _ret(book, bench, d0)[0] if ret is not None else None
+        notes = loads(r["notes_json"], {}) or {}
+        out.append({
+            "company_id": r["company_id"], "name": r["name"], "ticker": r["ticker"], "symbol": sym,
+            "conviction": int(r["conviction"]), "sentiment": r["sentiment"],
+            "action": r["action"] if r["action"] in ACTION_LABEL else None, "who": notes.get("who"),
+            "episode_id": r["episode_id"], "episode_title": r["title"], "podcast_id": r["podcast_id"],
+            "podcast": r["podcast"], "date_label": sv_date(r["published_at"]), "day": day,
+            "price_then": p0, "price_now": p1, "ret": ret, "bench": BENCH_LABEL.get(bench, bench),
+            "bench_ret": bret, "excess": (ret - bret) if ret is not None and bret is not None else None,
+            "days_held": (date.today() - to_date(d0)).days if d0 else None,
+        })
+    return out
+
+
+def _score(group):
+    """Summary of a set of calls: bullish calls should beat the index, bearish ones lag it."""
+    def stats(cs, want_up):
+        cs = [c for c in cs if c["excess"] is not None]
+        if not cs:
+            return {"n": 0}
+        hits = sum((c["excess"] > 0) == want_up for c in cs)
+        return {"n": len(cs), "avg_ret": sum(c["ret"] for c in cs) / len(cs),
+                "avg_excess": sum(c["excess"] for c in cs) / len(cs), "hit": hits / len(cs)}
+    return {"bull": stats([c for c in group if c["conviction"] >= 4], True),
+            "bear": stats([c for c in group if c["conviction"] <= 2], False),
+            "all": len(group), "priced": sum(c["ret"] is not None for c in group)}
+
+
+def track_record(conn, days=None, podcast_id=None, conviction=None):
+    cs = calls(conn, days, podcast_id)
+    by_pod = {}
+    for c in cs:
+        by_pod.setdefault(c["podcast"], []).append(c)
+    pods = sorted(({"podcast": k, "id": v[0]["podcast_id"], **_score(v)} for k, v in by_pod.items()),
+                  key=lambda r: -(r["bull"].get("avg_excess") or -9))
+    shown = [c for c in cs if c["ret"] is not None]
+    if conviction:
+        shown = [c for c in shown if c["conviction"] == conviction]
+    shown.sort(key=lambda c: -(c["excess"] if c["excess"] is not None else c["ret"]))
+    return {"total": _score(cs), "podcasts": pods, "calls": shown,
+            "unpriced": sum(c["ret"] is None for c in cs), "count": len(cs)}
+
+
+def company_price(conn, company):
+    sym = company.get("yahoo_symbol")
+    if not sym or sym == NO_SYMBOL or not _has_prices(conn):
+        return None
+    book = PriceBook(conn, {sym})
+    day, close = book.latest(sym)
+    return {"symbol": sym, "close": close, "day": sv_date(day)} if close else None
+
+
+# ---------------------------------------------------------------- trending
+
+def trending(conn, days=7, weeks_back=8):
+    """Companies discussed more than usual in the last `days`, and brand-new names."""
+    since = _since(days)
+    base_since = _since(days + weeks_back * 7)
+    rows = conn.execute(f"""
+        SELECT c.id, c.name, c.ticker,
+               COUNT(DISTINCT CASE WHEN date(e.published_at) >= date(?) THEN m.episode_id END) AS recent,
+               COUNT(DISTINCT CASE WHEN date(e.published_at) >= date(?) THEN e.podcast_id END) AS pods,
+               COUNT(DISTINCT CASE WHEN date(e.published_at) < date(?) AND date(e.published_at) >= date(?)
+                                   THEN m.episode_id END) AS prior,
+               MIN(e.published_at) AS first_seen,
+               AVG(CASE WHEN date(e.published_at) >= date(?) THEN {_conv_sql(conn)} END) AS conviction,
+               MAX(CASE WHEN date(e.published_at) >= date(?) THEN COALESCE(m.importance, 2) END) AS importance
+        FROM companies c JOIN episode_company_mentions m ON m.company_id = c.id
+        JOIN episodes e ON e.id = m.episode_id
+        GROUP BY c.id HAVING recent > 0""", (since, since, since, base_since, since, since)).fetchall()
+    history_days = conn.execute("SELECT julianday(?) - julianday(MIN(published_at)) FROM episodes e "
+                                "WHERE status = 'done'", (since,)).fetchone()[0] or 0
+    weeks_hist = max(0.0, min(weeks_back, history_days / 7))
+    hot, new = [], []
+    for r in rows:
+        d = dict(r)
+        d["expected"] = d["prior"] / weeks_hist * (days / 7) if weeks_hist else 0
+        d["lift"] = d["recent"] - d["expected"]
+        if str(d["first_seen"])[:10] >= since:
+            new.append(d)
+        if d["recent"] >= 2 and d["lift"] >= 1:
+            hot.append(d)
+    hot.sort(key=lambda d: (-d["lift"], -d["pods"]))
+    new.sort(key=lambda d: (-(d["importance"] or 0), -d["recent"], -(d["conviction"] or 3)))
+    return {"hot": hot, "new": new, "history_weeks": round(weeks_hist, 1), "days": days}
+
+
+# ---------------------------------------------------------------- weekly briefs
+
+def weekly_briefs(conn):
+    have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if "weekly_briefs" not in have:
+        return []
+    return [dict(r) for r in conn.execute(
+        "SELECT week, episode_count, created_at FROM weekly_briefs ORDER BY week DESC")]
+
+
+def weekly_brief(conn, week):
+    r = conn.execute("SELECT * FROM weekly_briefs WHERE week = ?", (week,)).fetchone()
+    if not r:
+        return None
+    d = dict(r)
+    d["brief"] = loads(d["brief_json"], {}) or {}
+    names = {}
+    for item in d["brief"].get("companies") or []:
+        n = item.get("name")
+        if n:
+            row = conn.execute("SELECT id FROM companies WHERE name = ? COLLATE NOCASE OR aliases_json LIKE ?",
+                               (n, f'%"{n}"%')).fetchone()
+            names[n] = row["id"] if row else None
+    d["company_ids"] = names
+    return d
+
+
+# ---------------------------------------------------------------- playlist
+
+def playlist(conn, company_id, project_root, audio_url_for):
+    """Every discussion of a company as (audio, start, end), oldest first.
+
+    A discussion ends where the next company in that episode starts (max 10 min).
+    """
+    rows = conn.execute("""
+        SELECT m.episode_id, m.first_mention_at, e.title, e.published_at, pd.name AS podcast,
+               e.duration_seconds
+        FROM episode_company_mentions m JOIN episodes e ON e.id = m.episode_id
+        JOIN podcasts pd ON pd.id = e.podcast_id
+        WHERE m.company_id = ? ORDER BY e.published_at""", (company_id,)).fetchall()
+    out = []
+    for r in rows:
+        start = ts_seconds(r["first_mention_at"])
+        if start is None:
+            continue
+        local, remote = audio_source(conn, r["episode_id"], project_root)
+        src = audio_url_for(r["episode_id"]) if local else remote
+        if not src:
+            continue
+        later = sorted(s for s in (ts_seconds(x[0]) for x in conn.execute(
+            "SELECT first_mention_at FROM episode_company_mentions WHERE episode_id = ?", (r["episode_id"],)))
+            if s is not None and s > start + 20)
+        end = min(later[0] if later else start + 300, start + 600)
+        if r["duration_seconds"]:
+            end = min(end, r["duration_seconds"])
+        out.append({"src": src, "start": start, "end": end, "ts": fmt_ts(start),
+                    "label": f"{r['podcast']} · {sv_date(r['published_at'])}", "title": r["title"]})
+    return out

@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% from "macros.html" import avatar_box, section, podcast_select, conv, ret with context %}
+{% block title %}Track record{% endblock %}
+{% block content %}
+<div class="hero">
+  <div>
+    <h1>Track record</h1>
+    <p class="muted">Hur har aktierna gått sedan poddarna tyckte till? Jämfört med index
+      (OMXS30 för nordiska aktier, S&amp;P 500 för övriga). Passerande omnämnanden räknas inte.</p>
+  </div>
+</div>
+<form class="filters bar">
+  {{ podcast_select(podcasts, podcast) }}
+  <select name="days" onchange="this.form.submit()">
+    {% for dd, label in PERIODS %}<option value="{{ dd }}" {{ 'selected' if days == dd }}>{{ 'Omnämnanden: ' ~ label }}</option>{% endfor %}
+  </select>
+  <select name="conv" onchange="this.form.submit()">
+    <option value="">Alla övertygelser</option>
+    {% for k in [5, 4, 3, 2, 1] %}<option value="{{ k }}" {{ 'selected' if conv == k }}>{{ k }} – {{ CONV[k] }}</option>{% endfor %}
+  </select>
+</form>
+
+{% set t = d.total %}
+<div class="stats">
+  <div><b>{{ d.count }}</b><span>åsikter om bolag ({{ t.priced }} med kursdata)</span></div>
+  <div><b>{{ ret(t.bull.avg_excess) if t.bull.n else '–' }}</b><span>köpvärda (4–5) mot index, snitt · {{ t.bull.n }} st</span></div>
+  <div><b>{{ pct(t.bull.hit, False) if t.bull.n else '–' }}</b><span>av köpvärda slog index</span></div>
+  <div><b>{{ pct(t.bear.hit, False) if t.bear.n else '–' }}</b><span>av negativa (1–2) gick sämre än index · {{ t.bear.n }} st</span></div>
+</div>
+{% if d.count and t.priced < d.count %}<p class="muted small">{{ d.unpriced }} åsikter saknar kursdata (onoterade bolag, eller ingen kurs hittad). Kör <code>python -m app.prices</code> för att uppdatera.</p>{% endif %}
+{% if not d.count %}<p class="notice">Inga åsikter med kursdata än. Kurser hämtas automatiskt efter analysen, eller kör <code>python -m app.prices</code>.</p>{% endif %}
+
+{% if d.podcasts %}
+{{ section("Per podd") }}
+<div class="panel">
+<table class="ctable">
+  <thead><tr><th>Podd</th><th class="num">Köpvärda</th><th class="num">Snitt</th><th class="num">Mot index</th><th class="num">Slog index</th>
+    <th class="num">Negativa</th><th class="num">Mot index</th><th class="num">Rätt</th></tr></thead>
+  <tbody>
+  {% for p in d.podcasts %}
+  <tr onclick="location.href='{{ url_with(podcast=p.id) }}'">
+    <td><span class="cell-name">{{ avatar_box(p.podcast, 'sm') }} {{ p.podcast }}</span></td>
+    <td class="num">{{ p.bull.n }}</td>
+    <td class="num">{{ ret(p.bull.avg_ret) if p.bull.n else '–' }}</td>
+    <td class="num">{{ ret(p.bull.avg_excess) if p.bull.n else '–' }}</td>
+    <td class="num">{{ pct(p.bull.hit, False) if p.bull.n else '–' }}</td>
+    <td class="num">{{ p.bear.n }}</td>
+    <td class="num">{{ ret(p.bear.avg_excess) if p.bear.n else '–' }}</td>
+    <td class="num">{{ pct(p.bear.hit, False) if p.bear.n else '–' }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+<p class="muted small">"Rätt" för negativa = andel som gick sämre än index. Kort historik ger slumpmässiga siffror – det blir meningsfullt efter några månader.</p>
+{% endif %}
+
+{% if d.calls %}
+<div class="section-row">{{ section("Alla åsikter, bäst först") }}</div>
+<div class="panel">
+<table class="ctable">
+  <thead><tr><th>Bolag</th><th>Övertygelse</th><th>Podd</th><th>Datum</th><th class="num">Kurs då</th><th class="num">Nu</th>
+    <th class="num">Sedan dess</th><th class="num">Mot index</th></tr></thead>
+  <tbody>
+  {% for c in d.calls %}
+  <tr onclick="location.href='{{ url_for('episode_page', episode_id=c.episode_id) }}'">
+    <td><span class="cell-name">{{ avatar_box(c.name, 'sm') }} <a href="{{ url_for('company_page', company_id=c.company_id) }}" onclick="event.stopPropagation()">{{ c.name }}</a>
+      {% if c.action %}<span class="act act-{{ c.action }}">{{ ACTION[c.action]|upper }}</span>{% endif %}</span></td>
+    <td>{{ conv(c.conviction) }}</td>
+    <td class="muted">{{ c.podcast }}{% if c.who %} · {{ c.who }}{% endif %}</td>
+    <td class="muted">{{ c.date_label }}</td>
+    <td class="num">{{ '%.2f'|format(c.price_then) }}</td>
+    <td class="num">{{ '%.2f'|format(c.price_now) }}</td>
+    <td class="num">{{ ret(c.ret) }}</td>
+    <td class="num" title="{{ c.bench }} {{ pct(c.bench_ret) }}">{{ ret(c.excess) }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}
+{% endblock %}
