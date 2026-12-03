@@ -431,6 +431,34 @@ class PriceBook:
             return None, None
         return self.data[sym][0][-1], self.data[sym][1][-1]
 
+    def biggest_jump(self, sym, day_from):
+        """Largest single-day move (as a fraction) from `day_from` to now."""
+        if sym not in self.data or not day_from:
+            return 0.0
+        days, closes = self.data[sym]
+        i = self._bisect(days, day_from)
+        return max((abs(b / a - 1) for a, b in zip(closes[i:], closes[i + 1:]) if a), default=0.0)
+
+
+# Approximate closing time (UTC) per market. An episode published after the close
+# could only be acted on at the next session, so its entry price is the next close.
+CLOSE_UTC = {"nordic": 15.5, "europe": 15.5, "us": 20.0}
+JUMP_WARNING = 0.40
+
+
+def entry_day(published_at, symbol):
+    dt = None
+    try:
+        dt = datetime.fromisoformat(str(published_at)[:19])
+    except ValueError:
+        return str(published_at or "")[:10]
+    if symbol.endswith("-USD"):          # crypto: the next daily close
+        return (dt.date() + timedelta(days=1)).isoformat()
+    market = ("nordic" if symbol.endswith(NORDIC_SUFFIXES) else
+              "us" if "." not in symbol else "europe")
+    after_close = dt.hour + dt.minute / 60 >= CLOSE_UTC[market]
+    return (dt.date() + timedelta(days=1 if after_close else 0)).isoformat()
+
 
 def _ret(book, sym, day):
     """Return since `day` (first close on/after it) to the latest close."""
@@ -468,9 +496,10 @@ def calls(conn, days=None, podcast_id=None, min_importance=2, company_id=None):
     for r in rows:
         day = str(r["published_at"] or "")[:10]
         sym = r["yahoo_symbol"] if r["yahoo_symbol"] != NO_SYMBOL else None
-        ret, d0, p0, p1 = _ret(book, sym, day) if sym else (None, None, None, None)
+        ret, d0, p0, p1 = _ret(book, sym, entry_day(r["published_at"], sym)) if sym else (None,) * 4
         bench = benchmark_for(sym)
         bret = _ret(book, bench, d0)[0] if ret is not None else None
+        jump = book.biggest_jump(sym, d0) if ret is not None else 0.0
         notes = loads(r["notes_json"], {}) or {}
         out.append({
             "company_id": r["company_id"], "name": r["name"], "ticker": r["ticker"], "symbol": sym,
@@ -481,8 +510,16 @@ def calls(conn, days=None, podcast_id=None, min_importance=2, company_id=None):
             "price_then": p0, "price_now": p1, "ret": ret, "bench": BENCH_LABEL.get(bench, bench),
             "bench_ret": bret, "excess": (ret - bret) if ret is not None and bret is not None else None,
             "days_held": (date.today() - to_date(d0)).days if d0 else None,
+            "entry_day": d0, "jump": jump, "warn": jump >= JUMP_WARNING,
+            "too_new": bool(sym) and ret is None and book.latest(sym)[1] is not None,
         })
     return out
+
+
+def _median(xs):
+    xs = sorted(xs)
+    n = len(xs)
+    return None if not n else (xs[n // 2] if n % 2 else (xs[n // 2 - 1] + xs[n // 2]) / 2)
 
 
 def _score(group):
@@ -492,8 +529,11 @@ def _score(group):
         if not cs:
             return {"n": 0}
         hits = sum((c["excess"] > 0) == want_up for c in cs)
-        return {"n": len(cs), "avg_ret": sum(c["ret"] for c in cs) / len(cs),
-                "avg_excess": sum(c["excess"] for c in cs) / len(cs), "hit": hits / len(cs)}
+        # medians: one rights-issue crash (-80 %) must not decide a podcast's record
+        return {"n": len(cs), "avg_ret": _median([c["ret"] for c in cs]),
+                "avg_excess": _median([c["excess"] for c in cs]),
+                "mean_excess": sum(c["excess"] for c in cs) / len(cs), "hit": hits / len(cs),
+                "warn": sum(c["warn"] for c in cs)}
     return {"bull": stats([c for c in group if c["conviction"] >= 4], True),
             "bear": stats([c for c in group if c["conviction"] <= 2], False),
             "all": len(group), "priced": sum(c["ret"] is not None for c in group)}
@@ -511,7 +551,8 @@ def track_record(conn, days=None, podcast_id=None, conviction=None):
         shown = [c for c in shown if c["conviction"] == conviction]
     shown.sort(key=lambda c: -(c["excess"] if c["excess"] is not None else c["ret"]))
     return {"total": _score(cs), "podcasts": pods, "calls": shown,
-            "unpriced": sum(c["ret"] is None for c in cs), "count": len(cs)}
+            "unpriced": sum(c["ret"] is None and not c["too_new"] for c in cs),
+            "too_new": sum(c["too_new"] for c in cs), "count": len(cs)}
 
 
 def company_price(conn, company):

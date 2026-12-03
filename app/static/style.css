@@ -289,3 +289,5 @@ body.has-player .playerbar { transform: none; }
 .playlist li { padding: 5px 0; cursor: pointer; color: var(--text-2); }
 .playlist li:hover, .playlist li.on { color: var(--accent); }
 .playerbar button { flex: none; padding: 4px 10px; }
+
+.warnmark { color: var(--mix); cursor: help; }

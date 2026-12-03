@@ -23,18 +23,18 @@
 {% set t = d.total %}
 <div class="stats">
   <div><b>{{ d.count }}</b><span>åsikter om bolag ({{ t.priced }} med kursdata)</span></div>
-  <div><b>{{ ret(t.bull.avg_excess) if t.bull.n else '–' }}</b><span>köpvärda (4–5) mot index, snitt · {{ t.bull.n }} st</span></div>
+  <div><b>{{ ret(t.bull.avg_excess) if t.bull.n else '–' }}</b><span>köpvärda (4–5) mot index, median · {{ t.bull.n }} st</span></div>
   <div><b>{{ pct(t.bull.hit, False) if t.bull.n else '–' }}</b><span>av köpvärda slog index</span></div>
   <div><b>{{ pct(t.bear.hit, False) if t.bear.n else '–' }}</b><span>av negativa (1–2) gick sämre än index · {{ t.bear.n }} st</span></div>
 </div>
-{% if d.count and t.priced < d.count %}<p class="muted small">{{ d.unpriced }} åsikter saknar kursdata (onoterade bolag, eller ingen kurs hittad). Kör <code>python -m app.prices</code> för att uppdatera.</p>{% endif %}
+{% if d.count and t.priced < d.count %}<p class="muted small">{% if d.unpriced %}{{ d.unpriced }} åsikter saknar kursdata (onoterade bolag, eller ingen kurs hittad – rätta med <code>python -m app.prices --set ID SYMBOL</code>). {% endif %}{% if d.too_new %}{{ d.too_new }} är för nya – ingen stängningskurs efter avsnittet än.{% endif %}</p>{% endif %}
 {% if not d.count %}<p class="notice">Inga åsikter med kursdata än. Kurser hämtas automatiskt efter analysen, eller kör <code>python -m app.prices</code>.</p>{% endif %}
 
 {% if d.podcasts %}
 {{ section("Per podd") }}
 <div class="panel">
 <table class="ctable">
-  <thead><tr><th>Podd</th><th class="num">Köpvärda</th><th class="num">Snitt</th><th class="num">Mot index</th><th class="num">Slog index</th>
+  <thead><tr><th>Podd</th><th class="num">Köpvärda</th><th class="num">Median</th><th class="num">Mot index</th><th class="num">Slog index</th>
     <th class="num">Negativa</th><th class="num">Mot index</th><th class="num">Rätt</th></tr></thead>
   <tbody>
   {% for p in d.podcasts %}
@@ -52,7 +52,8 @@
   </tbody>
 </table>
 </div>
-<p class="muted small">"Rätt" för negativa = andel som gick sämre än index. Kort historik ger slumpmässiga siffror – det blir meningsfullt efter några månader.</p>
+<p class="muted small">Median i stället för snitt, så att en enskild krasch inte avgör. "Rätt" för negativa = andel som gick sämre än index.
+  Startkurs = första stängningskurs efter att avsnittet publicerades. Kort historik ger slumpmässiga siffror – det blir meningsfullt efter några månader.</p>
 {% endif %}
 
 {% if d.calls %}
@@ -71,7 +72,7 @@
     <td class="muted">{{ c.date_label }}</td>
     <td class="num">{{ '%.2f'|format(c.price_then) }}</td>
     <td class="num">{{ '%.2f'|format(c.price_now) }}</td>
-    <td class="num">{{ ret(c.ret) }}</td>
+    <td class="num">{% if c.warn %}<span class="warnmark" title="Kursen rörde sig {{ pct(c.jump, False) }} på en dag – kan vara en nyemission eller ett datafel hos Yahoo">⚠</span> {% endif %}{{ ret(c.ret) }}</td>
     <td class="num" title="{{ c.bench }} {{ pct(c.bench_ret) }}">{{ ret(c.excess) }}</td>
   </tr>
   {% endfor %}

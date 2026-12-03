@@ -6,7 +6,7 @@ was said about which stocks – and checks afterwards whether it was worth liste
 Every week, ten Swedish stock podcasts publish 10+ hours of discussion. Podcast Monitor
 downloads new episodes, transcribes them locally on the GPU, has an LLM extract every
 company discussed (with sentiment, conviction, bull/bear arguments and the exact
-timestamp), and presents it all in a local web app with a track record of how the
+timestamp) and presents it all in a local web app with a track record of how the
 stocks actually performed afterwards.
 
 > The web interface is in Swedish, since the podcasts are. Code and docs are in English.
@@ -16,9 +16,9 @@ stocks actually performed afterwards.
 - **Automatic pipeline** – RSS discovery → download → local transcription → LLM analysis
   → share prices → weekly brief. Resumable, idempotent, runs on a schedule.
 - **Per-episode analysis** – summary, key takeaways, investing tips, episode type
-  (stock talk / interview / theme), and a card for every company discussed:
+  (stock talk / interview / theme) and a card for every company discussed:
   conviction on a 1–5 scale, bought/sold/owns, bull and bear case, valuation, figures
-  that were actually stated, and what to watch. ▶ plays the episode from that moment.
+  that were actually stated and what to watch.
 - **Track record** – fetches share prices at the date of each opinion and compares the
   return with the index (OMXS30 for Nordic stocks, S&P 500 otherwise), per podcast:
   did the "buy" calls beat the market, were the negative calls right?
@@ -67,23 +67,23 @@ A few problems that were more interesting than they look:
 - **Silent audio truncation.** Some podcast hosts splice ads into the MP3 in a way that
   leaves a corrupt frame. Decoding stopped at the first one, so a 66-minute episode was
   transcribed as 1 minute and "had no companies". Decoding is now packet by packet,
-  skipping only the bad packet, and a guard fails the episode if the decoded length is
-  far below the file's stated duration – so it can never be silently wrong again.
+  skipping only the bad packet and a guard fails the episode if the decoded length is
+  far below the file's stated duration, so it can never be silently wrong again.
 - **GPU memory.** `kb-whisper-large` with batch size 16 ran out of memory on an 11 GB
   card for full-length episodes; batch 8 fits and still runs ~20–25× realtime.
 - **LLM cost.** About $0.005 per hour-long episode: the cheapest capable model with
   "thinking" off, a fixed system prompt that hits the provider's prompt cache, detailed
-  output only for companies that are actually discussed, and analysis scheduled to
+  output only for companies that are actually discussed and analysis scheduled to
   the provider's off-peak (half-price) hours.
 - **Grounding.** The prompt forbids invented numbers and opinions; show notes are used
-  only to fix misheard company names and tickers, and companies that appear only in the
+  only to fix misheard company names and tickers and companies that appear only in the
   show notes are marked as such. Sponsor reads are detected and excluded.
 - **Wrong tickers can't create a fake track record.** A Yahoo symbol is only accepted
   if Yahoo's company name matches ours.
 
 ## Setup
 
-Requirements: Python 3.11+, and ideally an NVIDIA GPU (CPU works, just slower).
+Requirements: Python 3.11+ and ideally an NVIDIA GPU (CPU works, just slower).
 A [DeepSeek API key](https://platform.deepseek.com) for the analysis step.
 
 ```bash
@@ -150,6 +150,6 @@ app/
 
 ## Disclaimer
 
-A personal project. Nothing here is investment advice. The podcasts and their content
-belong to their creators; this repository contains no audio, transcripts or analyses,
+A personal project. Nothing here is investment advice and the podcasts and their content
+belong to their creators. This repository contains no audio, transcripts or analyses,
 only the code to process feeds you choose to follow, for your own use.

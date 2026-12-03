@@ -121,6 +121,113 @@ def name_matches(company, meta, aliases=()):
     return False
 
 
+SEARCH_URL = "https://query1.finance.yahoo.com/v1/finance/search"
+# Yahoo exchange codes for main listings, by market. Secondary listings (Frankfurt,
+# Munich, OTC "PNK", Brazilian BDRs ...) are never picked.
+HOME_EXCHANGES = {
+    ".ST": {"STO"}, ".OL": {"OSL"}, ".CO": {"CPH"}, ".HE": {"HEL"}, ".DE": {"GER"},
+    ".L": {"LSE"}, ".TO": {"TOR", "VAN"}, ".PA": {"PAR"}, ".AS": {"AMS"},
+    "": {"NMS", "NYQ", "NGM", "NCM", "ASE", "PCX", "BTS"},
+}
+MAIN_EXCHANGES = ["STO", "OSL", "CPH", "HEL", "NMS", "NYQ", "NGM", "NCM", "ASE", "GER", "LSE",
+                  "PAR", "AMS", "TOR", "VAN", "KSC", "JPX", "HKG", "SWX", "MIL", "MCE", "CCC"]
+
+
+def _name_variants(company, aliases):
+    """'Fjällräven (Fenix Outdoor)' -> also 'Fenix Outdoor'."""
+    import re
+    out = []
+    # aliases can hold tickers from merged share classes ('KLAR'); those are not names
+    for n in [company.name, *(a for a in aliases if not re.fullmatch(r"[A-Z0-9 .\-$]{1,10}", a))]:
+        out.append(n)
+        out += [m.strip() for m in __import__("re").findall(r"\(([^)]+)\)", n)]
+    return [n for n in dict.fromkeys(out) if n]
+
+
+GENERIC_WORDS = {"nordic", "nordiska", "svenska", "swedish", "sweden", "scandinavian", "international",
+                 "global", "first", "new", "north", "green", "energy", "capital", "invest", "investment",
+                 "investments", "american", "general", "united", "national", "bank", "real", "estate",
+                 "solar", "health", "pharma", "tech", "technology", "gaming", "media", "group", "industries",
+                 "industri", "fastigheter", "properties", "property", "systems", "solutions"}
+LEGAL_WORDS = {"inc", "ltd", "corp", "corporation", "plc", "ab", "publ", "asa", "as", "sa", "se", "nv",
+               "ag", "oyj", "co", "the", "holding", "holdings", "group", "limited", "company"}
+
+
+def strict_name_match(names, yahoo_name, home=True):
+    """Does one of our names really name Yahoo's company?
+
+    Whole words only ('attraction' is not 'Attractions'); compounds ('Flatex DEGIRO' =
+    'flatexDEGIRO'); abbreviations by initials ('AMD' = Advanced Micro Devices,
+    'TSMC' = Taiwan Semiconductor Manufacturing Company).
+    """
+    import re
+    ywords = [w for w in re.split(r"[^\w&]+", _fold(yahoo_name or "")) if w]
+    if not ywords:
+        return False
+    yset = set(ywords)
+    core = [w for w in ywords if w not in LEGAL_WORDS]
+    squashed = "".join(core)
+    initials = {"".join(w[0] for w in core),
+                "".join(w[0] for w in ywords if w not in LEGAL_WORDS - {"company"})}
+    for n in names:
+        words = [w for w in norm_name(re.sub(r"\([^)]*\)", "", n)).split() if len(w) > 1 or w.isdigit()]
+        if not words:
+            continue
+        joined = "".join(words)
+        if not home:
+            # another market than the podcast named: the whole name must be there
+            # ('Klarna' = Klarna Group plc on NYSE, but 'Clean Air' != Clean Energy Fuels)
+            if all(w in yset for w in words) or (len(joined) >= 6 and squashed.startswith(joined)):
+                return True
+            continue
+        if all(w in yset for w in words[:2]):
+            return True
+        # 'Hacksaw Gaming' = 'Hacksaw AB': one distinctive word is enough ('Nordic' is not);
+        # on the named market also as the start of Yahoo's first word ('Orex' = Orexo)
+        first = words[0]
+        if len(first) >= 4 and first not in GENERIC_WORDS and (first in yset or (core and core[0].startswith(first))):
+            return True
+        if (len(words) > 1 and len(joined) >= 6 or "&" in joined) and squashed.startswith(joined):
+            return True
+        if len(words) == 1 and 2 <= len(joined) <= 5 and joined in initials:
+            return True
+    return False
+
+
+def search_symbol(company, aliases):
+    """Look the company up by name (and ticker) in Yahoo's search."""
+    names = _name_variants(company, aliases)
+    want_ticker = base_ticker(company.ticker) if company.ticker else None
+    suffix = _suffix_for(company.exchange)
+    home = HOME_EXCHANGES.get(suffix, set()) if suffix is not None else set()
+    found = []
+    for q in names[:3] + ([company.ticker] if company.ticker else []):
+        try:
+            r = httpx.get(SEARCH_URL, params={"q": q, "quotesCount": 10, "newsCount": 0},
+                          headers=HEADERS, timeout=20)
+            quotes = r.json().get("quotes") or []
+        except (httpx.HTTPError, ValueError):
+            continue
+        is_crypto = bool(company.ticker) and company.ticker.upper().lstrip("$") in CRYPTO
+        for x in quotes:
+            sym, exch = x.get("symbol"), x.get("exchange")
+            if x.get("quoteType") != ("CRYPTOCURRENCY" if is_crypto else "EQUITY") or exch not in MAIN_EXCHANGES:
+                continue
+            yname = x.get("longname") or x.get("shortname") or ""
+            same_ticker = want_ticker and base_ticker(sym.split(".")[0].replace("-", " ")) == want_ticker
+            # the name must match; an equal ticker only ranks higher (the podcast's
+            # ticker can be wrong: KLAR on Stockholm is Klaria Pharma, not Klarna)
+            if strict_name_match(names, yname, home=exch in home):
+                rank = (0 if same_ticker else 1, 0 if exch in home else 1, MAIN_EXCHANGES.index(exch))
+                found.append((rank, sym))
+        time.sleep(0.2)
+    for _, sym in sorted(found):
+        _, rows = fetch_chart(sym)
+        if rows:
+            return sym
+    return None
+
+
 def resolve_symbol(company):
     import json
     aliases = json.loads(company.aliases_json or "[]")
@@ -128,10 +235,12 @@ def resolve_symbol(company):
         meta, rows = fetch_chart(sym)
         if not rows:
             continue
-        if sym.endswith("-USD") or name_matches(company, meta, aliases):
+        yname = " ".join(filter(None, [meta.get("longName"), meta.get("shortName")]))
+        if sym.endswith("-USD") or strict_name_match(_name_variants(company, aliases), yname):
             return sym
         time.sleep(0.2)
-    return None
+    # wrong or missing ticker from the podcast analysis: search by company name
+    return search_symbol(company, aliases)
 
 
 def _store(db, symbol, rows):
@@ -154,13 +263,18 @@ def update_prices(recheck=False, verbose=True):
         now = datetime.utcnow()
         found = 0
         for c in db.query(Company).filter(Company.id.in_(list(firsts))).all():
-            if not c.ticker or (c.listed is False and c.ticker.upper().lstrip("$") not in CRYPTO):
+            is_crypto = bool(c.ticker) and c.ticker.upper().lstrip("$") in CRYPTO
+            if c.listed is False and not is_crypto:
+                continue
+            if not c.ticker and not c.listed:   # unknown and no ticker: most likely unlisted
                 continue
             stale = not c.price_checked_at or (now - c.price_checked_at).days >= RECHECK_DAYS
             if c.yahoo_symbol is None or (c.yahoo_symbol == NONE and (recheck or stale)):
                 sym = resolve_symbol(c)
                 c.yahoo_symbol = sym or NONE
                 c.price_checked_at = now
+                if sym and not c.ticker and not sym.endswith("-USD"):
+                    c.ticker = sym.rsplit(".", 1)[0].replace("-", " ")
                 db.commit()
                 if verbose:
                     print(f"[prices] {c.name} ({c.ticker}) -> {sym or 'no price found'}")
