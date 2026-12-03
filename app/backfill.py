@@ -17,6 +17,8 @@ def main():
                          help="How many episodes to process per stage per run")
     parser.add_argument("--retry-errors", action="store_true",
                         help="Re-queue previously failed episodes first")
+    parser.add_argument("--days", type=int, default=None,
+                        help="Look back N days this run (overrides BACKFILL_DAYS in .env; 0 = everything)")
     parser.add_argument("--now", action="store_true",
                         help="Run DeepSeek even during its peak (double price) hours")
     args = parser.parse_args()
@@ -28,7 +30,7 @@ def main():
     discover_all()
 
     print("=== Backfill: download batch ===")
-    download_pending(limit=args.batch_size)
+    download_pending(limit=args.batch_size, days=args.days)
 
     print("=== Backfill: transcribe batch (local) ===")
     transcribe_pending(limit=args.batch_size)

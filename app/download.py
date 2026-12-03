@@ -19,13 +19,14 @@ def _extension(url):
     return ext if ext in (".mp3", ".m4a", ".aac", ".ogg", ".wav", ".opus") else ".mp3"
 
 
-def apply_cutoff(db):
-    """Mark episodes older than BACKFILL_DAYS as skipped (and un-skip if the window grew)."""
-    if BACKFILL_DAYS <= 0:
+def apply_cutoff(db, days=None):
+    """Mark episodes older than `days` (default BACKFILL_DAYS) as skipped (and un-skip if the window grew)."""
+    days = BACKFILL_DAYS if days is None else days
+    if days <= 0:
         db.query(Episode).filter(Episode.status == "skipped").update({Episode.status: "discovered"})
         db.commit()
         return
-    cutoff = datetime.utcnow() - timedelta(days=BACKFILL_DAYS)
+    cutoff = datetime.utcnow() - timedelta(days=days)
     n_skip = (db.query(Episode)
               .filter(Episode.status == "discovered", Episode.published_at < cutoff)
               .update({Episode.status: "skipped"}, synchronize_session=False))
@@ -33,16 +34,16 @@ def apply_cutoff(db):
         .update({Episode.status: "discovered"}, synchronize_session=False)
     db.commit()
     if n_skip:
-        print(f"[download] skipped {n_skip} episodes older than {BACKFILL_DAYS} days "
-              f"(set BACKFILL_DAYS in .env to change)")
+        print(f"[download] skipped {n_skip} episodes older than {days} days "
+              f"(set BACKFILL_DAYS in .env or use --days to change)")
 
 
-def download_pending(limit=None):
+def download_pending(limit=None, days=None):
     init_db()
     os.makedirs(AUDIO_DIR, exist_ok=True)
     db = SessionLocal()
     try:
-        apply_cutoff(db)
+        apply_cutoff(db, days)
         q = (db.query(Episode)
              .filter(Episode.status == "discovered")
              .order_by(Episode.published_at.desc()))

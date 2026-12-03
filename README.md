@@ -102,6 +102,7 @@ downloads the Whisper model (~3 GB on GPU, ~0.5 GB on CPU).
 
 ```bash
 python -m app.backfill --batch-size 5   # process a batch; repeat until the queue is empty
+python -m app.backfill --batch-size 100 --days 60   # one-off: look back 60 days this run
 python -m app.poll_once                 # pick up whatever is new (for a scheduler)
 python -m app.web                       # web app on http://127.0.0.1:8050
 ```
