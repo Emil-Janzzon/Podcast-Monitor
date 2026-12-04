@@ -5,11 +5,12 @@ was said about which stocks – and checks afterwards whether it was worth liste
 
 Every week, ten Swedish stock podcasts publish 10+ hours of discussion. Podcast Monitor
 downloads new episodes, transcribes them locally on the GPU, has an LLM extract every
-company discussed (with sentiment, conviction, bull/bear arguments and the exact
-timestamp) and presents it all in a local web app with a track record of how the
-stocks actually performed afterwards.
+company discussed (with conviction, bull/bear arguments and the exact timestamp) and
+presents it all in a local web app – with trends, weekly briefs and a track record of
+how the stocks actually performed afterwards.
 
 > The web interface is in Swedish, since the podcasts are. Code and docs are in English.
+> You choose the podcasts yourself – see [Choosing podcasts](#choosing-podcasts).
 
 ## Features
 
@@ -18,23 +19,23 @@ stocks actually performed afterwards.
 - **Per-episode analysis** – summary, key takeaways, investing tips, episode type
   (stock talk / interview / theme) and a card for every company discussed:
   conviction on a 1–5 scale, bought/sold/owns, bull and bear case, valuation, figures
-  that were actually stated and what to watch.
-- **Track record** – fetches share prices at the date of each opinion and compares the
-  return with the index (OMXS30 for Nordic stocks, S&P 500 otherwise), per podcast:
-  did the "buy" calls beat the market, were the negative calls right?
+  that were actually stated and what to watch. Show notes (chapters, tickers) are used
+  to correct misheard names.
+- **Trends** – for the last 7, 14 or 30 days: the most positive and most negative
+  companies, what is discussed far more than usual, new names, where the mood has
+  turned and where the podcasts disagree.
+- **Track record** – share prices from the day of each opinion compared with the index
+  (OMXS30 for Nordic stocks, S&P 500 otherwise), per podcast: did the "buy" calls beat
+  the market, were the negative calls right? Medians, so one crash doesn't decide it.
 - **Weekly brief** – one LLM-written summary of the week across all podcasts: themes,
-  most discussed companies and whether the podcasts agree, disagreements, trades the
-  hosts made themselves, new ideas, upcoming events.
-- **Trending & new names** – companies discussed far more than their usual baseline,
-  and companies mentioned for the first time.
+  most discussed companies, disagreements, trades the hosts made, new ideas, events.
 - **Listen to everything about one company** – a playlist that plays each discussion
-  of a stock across all episodes back to back, from start to the next topic.
+  of a stock across all episodes back to back.
 - **Full-text search** in all transcripts with clickable timestamps.
-- **Share price symbols that find themselves** – company names are matched against a
-  local list of ~45,000 listed companies, so misheard names ("Minsona") are suggested
-  as the real company (Midsona) for you to confirm with one click.
-- **Company deduplication** – share classes and spellings (`FLAT` / `FLAT B`,
-  "Kambi Group plc" / "Kambi") are merged into one company; a UI to merge the rest.
+- **Company names that sort themselves out** – share classes and spellings
+  (`FLAT` / `FLAT B`, "Kambi Group plc" / "Kambi") are merged into one company, and
+  misheard names are matched against a list of ~45,000 listed companies, so
+  "Minsona" is suggested as Midsona for you to confirm with one click.
 
 ## How it works
 
@@ -46,6 +47,7 @@ flowchart LR
     T --> X["Extract<br/>DeepSeek, JSON schema"]
     X --> DB[(SQLite)]
     DB --> P[Share prices<br/>Yahoo Finance]
+    U[List of listed<br/>companies] --> P
     DB --> W[Weekly brief<br/>DeepSeek]
     P --> DB
     W --> DB
@@ -71,23 +73,24 @@ A few problems that were more interesting than they look:
 - **Silent audio truncation.** Some podcast hosts splice ads into the MP3 in a way that
   leaves a corrupt frame. Decoding stopped at the first one, so a 66-minute episode was
   transcribed as 1 minute and "had no companies". Decoding is now packet by packet,
-  skipping only the bad packet and a guard fails the episode if the decoded length is
+  skipping only the bad packet, and a guard fails the episode if the decoded length is
   far below the file's stated duration, so it can never be silently wrong again.
 - **GPU memory.** `kb-whisper-large` with batch size 16 ran out of memory on an 11 GB
-  card for full-length episodes; batch 8 fits and still runs ~20–25× realtime.
+  card for full-length episodes; batch 8 fits and still runs ~20–30× realtime.
 - **LLM cost.** About $0.005 per hour-long episode: the cheapest capable model with
   "thinking" off, a fixed system prompt that hits the provider's prompt cache, detailed
   output only for companies that are actually discussed and analysis scheduled to
-  the provider's off-peak (half-price) hours.
+  the provider's off-peak (half-price) hours. An episode with 50+ companies can outgrow
+  the answer limit; a cut-off answer is retried with double the room.
 - **Grounding.** The prompt forbids invented numbers and opinions; show notes are used
   only to fix misheard company names and tickers and companies that appear only in the
   show notes are marked as such. Sponsor reads are detected and excluded.
 - **Wrong tickers can't create a fake track record.** A Yahoo symbol is only accepted
-  if Yahoo's company name matches ours. Speech-to-text mishears company names, so names
-  are also fuzzy-matched against a reference list of listed companies
-  ([FinanceDatabase](https://github.com/JerBouma/FinanceDatabase) and the Nasdaq Trader
-  symbol directory, refreshed monthly); only exact matches are used automatically,
-  close ones become suggestions to confirm in the web app.
+  if Yahoo's company name matches ours. Speech-to-text mishears names and Yahoo's search
+  misses many small Nordic companies, so names are also matched against a reference
+  list of listed companies ([FinanceDatabase](https://github.com/JerBouma/FinanceDatabase)
+  and the Nasdaq Trader symbol directory, refreshed monthly). Only exact matches are
+  used automatically; close ones become suggestions to confirm in the web app.
 
 ## Setup
 
@@ -103,14 +106,48 @@ pip install -r requirements.txt
 cp .env.example .env           # then put your DeepSeek key in .env
 ```
 
-The podcasts to follow are listed in `FEEDS` in `app/config.py`. The first run
-downloads the Whisper model (~3 GB on GPU, ~0.5 GB on CPU).
+The first run downloads the Whisper model (~3 GB on GPU, ~0.5 GB on CPU) and the list
+of listed companies (~20 MB). Everything you download or generate is stored in `data/`,
+which is not part of the repository.
+
+## Choosing podcasts
+
+The podcasts to follow are the `FEEDS` list in `app/config.py` – a name and an RSS
+address per podcast:
+
+```python
+FEEDS = [
+    # (podcast_name, rss_url)
+    ("Market Makers", "https://feeds.acast.com/public/shows/20cab95c-8102-4328-b9f1-c9c841eab5c4"),
+    ("Borsens Finest", "https://rss.buzzsprout.com/2499868.rss"),
+    # ...
+]
+```
+
+- **Add a podcast:** add a line with its name and RSS address. The next run picks up
+  its episodes from the last `BACKFILL_DAYS` days.
+- **Stop following one:** remove or comment out its line (`# ("Name", "url"),`).
+  Episodes already analysed stay in the database and on the website.
+- **Finding the RSS address:** most hosts show it on the podcast's page (Acast,
+  Buzzsprout, Libsyn, Podspace, Spotify for Creators/Anchor). For a podcast on Apple
+  Podcasts, paste its Apple link into a "find RSS feed" service such as
+  [podnews.net](https://podnews.net). Podcasts that are exclusive to Spotify have no
+  RSS feed and can't be followed.
+- **Language:** transcription uses KBLab's Swedish Whisper models and the analysis
+  prompt is in Swedish, so Swedish podcasts work best. For English podcasts, set
+  `WHISPER_LANGUAGE=en` and `WHISPER_MODEL=large-v3` (a multilingual model) in `.env`;
+  the analysis is still written in Swedish.
+
+A podcast is identified by its RSS address, so changing only the name in `FEEDS`
+doesn't rename a podcast that is already in the database.
 
 ## Usage
 
 ```bash
-python -m app.backfill --batch-size 5   # process a batch; repeat until the queue is empty
-python -m app.backfill --batch-size 100 --days 60   # one-off: look back 60 days this run
+python -m app.backfill                  # process a batch of 10 episodes; repeat until the queue is empty
+python -m app.backfill --batch-size 100 # a bigger batch: start it and leave it
+python -m app.backfill --days 60        # one-off: look back 60 days this run
+python -m app.backfill --now            # don't wait for DeepSeek's off-peak hours
 python -m app.poll_once                 # pick up whatever is new (for a scheduler)
 python -m app.web                       # web app on http://127.0.0.1:8050
 ```
@@ -118,20 +155,37 @@ python -m app.web                       # web app on http://127.0.0.1:8050
 On Windows, `start_gui.bat` starts the web app. To run automatically, schedule
 `python -m app.poll_once` (e.g. Windows Task Scheduler at 06:30, 12:30 and 18:00).
 
-Maintenance:
+### The web app
+
+| Page | What it shows |
+|---|---|
+| Översikt | Most discussed companies, trends and new names (7/14/30 days), latest episodes |
+| Trendar | Most positive / negative, rising, new names, mood shifts, disagreements |
+| Veckobrev | The weekly briefs |
+| Avsnitt | Every episode with its analysis, show notes and clickable timestamps |
+| Bolag | Every company: what each podcast said, the share price since, a playlist |
+| Bolag → Kurssymboler | Confirm suggested share price symbols, or enter one by hand |
+| Bolag → Dubletter | Merge companies that are the same |
+| Track record | How the opinions turned out, per podcast and per opinion |
+| Sök | Full-text search in all transcripts |
+| Status | Episodes per podcast and status, and the latest errors |
+
+### Maintenance
 
 ```bash
 python -m app.manage status              # counts per status + latest errors
 python -m app.manage retry-errors        # re-queue failed episodes
 python -m app.manage redo-extraction     # re-run the LLM on everything (after a prompt change)
-python -m app.extract --episode 12       # redo one episode
+python -m app.extract --episode 12 --now # redo one episode
 python -m app.companies duplicates       # list likely duplicate companies (dedupe to merge)
-python -m app.prices --set 42 FLAT-B.ST  # fix a company's price symbol by hand (merges if another company has it)
+python -m app.prices --set 42 FLAT-B.ST  # fix a company's price symbol (merges if another company has it)
 python -m app.prices --set 42 FLAT-B.ST --name "Flat Capital"   # ...and correct a misheard name
 python -m app.universe --refresh         # download the list of listed companies again
 python -m app.universe --match           # suggest symbols for companies that lack one
 python -m app.weekly --week 2026-W49     # (re)write a weekly brief
 ```
+
+The Kurssymboler page does the same as `--set` from the browser.
 
 ## Configuration
 
@@ -140,11 +194,15 @@ All settings live in `.env` (see `.env.example`):
 | Setting | Default | Meaning |
 |---|---|---|
 | `DEEPSEEK_API_KEY` | – | Required for the analysis step |
-| `BACKFILL_DAYS` | 30 | Only process episodes from the last N days |
+| `BACKFILL_DAYS` | 30 | Only process episodes from the last N days (0 = all) |
 | `DEEPSEEK_MODEL` | `deepseek-flash` | Model for episode analysis and weekly briefs |
 | `EXTRACT_OFFPEAK_ONLY` | `true` | Wait for the provider's half-price hours |
+| `DEEPSEEK_MAX_TOKENS` | 16000 | Answer limit per episode; doubled automatically if an answer is cut off |
+| `AD_PREFILTER` | `false` | Cut ads locally before the analysis (otherwise the LLM skips them) |
 | `WHISPER_MODEL` | `auto` | `kb-whisper-large` on GPU, `kb-whisper-small` on CPU |
+| `WHISPER_LANGUAGE` | `sv` | Language of the podcasts |
 | `WHISPER_BATCH_SIZE` | `auto` | 8 on GPU; lower it if you run out of GPU memory |
+| `DATABASE_URL` | `sqlite:///./data/podcast.db` | Where the database lives |
 
 ## Project structure
 
@@ -155,8 +213,9 @@ app/
   transcribe_local.py, ads.py              transcription and ad detection
   extract.py, companies.py                 LLM analysis and company matching
   prices.py, universe.py, weekly.py        track record, ticker list and weekly brief
-  db.py, config.py, manage.py              storage, settings, maintenance
+  db.py, config.py, manage.py              storage, settings (FEEDS), maintenance
   web.py, webdata.py, templates/, static/  web app
+data/                                      database, audio, transcripts, ticker list (not in git)
 ```
 
 ## Disclaimer
