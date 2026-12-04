@@ -330,28 +330,60 @@ def update_prices(recheck=False, verbose=True):
         db.close()
 
 
-def set_symbol(company_id, symbol):
+def set_symbol(company_id, symbol, name=None):
+    """Fix a company by hand: check the symbol exists on Yahoo, merge into the company
+    that already has it (a misheard duplicate), or set it and mark the company listed."""
+    import json
+    from .companies import merge
     init_db()
+    meta, rows = fetch_chart(symbol)
+    if not rows:
+        raise SystemExit(f"Yahoo has no prices for {symbol} - check the symbol (e.g. ABC-B.ST, ABC.OL, ABC)")
+    yname = (meta or {}).get("longName") or (meta or {}).get("shortName") or "?"
     db = SessionLocal()
     try:
         c = db.get(Company, company_id)
         if not c:
             raise SystemExit("no such company")
-        c.yahoo_symbol = symbol
-        c.price_checked_at = datetime.utcnow()
+        owner = (db.query(Company).filter(Company.yahoo_symbol == symbol, Company.id != c.id).first())
+        if owner:
+            merge(db, owner, c)
+            print(f"{c.name} merged into #{owner.id} {owner.name} ({symbol}, Yahoo: {yname})")
+            if name:
+                _rename(owner, name)
+        else:
+            c.yahoo_symbol = symbol
+            c.listed = True
+            c.price_checked_at = datetime.utcnow()
+            fix_ticker(c, symbol)
+            if name:
+                _rename(c, name)
+            print(f"#{c.id} {c.name} -> {symbol} (Yahoo: {yname})")
         db.commit()
-        print(f"{c.name} -> {symbol}")
     finally:
         db.close()
-    update_prices()
+    update_prices(verbose=False)
+
+
+def _rename(c, name):
+    """New display name; the old (misheard) one is kept as an alias so it still matches."""
+    import json
+    if not name or name == c.name:
+        return
+    aliases = json.loads(c.aliases_json or "[]")
+    if c.name not in aliases:
+        aliases.append(c.name)
+    c.aliases_json = json.dumps(aliases, ensure_ascii=False)
+    c.name = name
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="Update share prices for the track record")
     ap.add_argument("--recheck", action="store_true", help="retry companies where no symbol was found")
     ap.add_argument("--set", nargs=2, metavar=("COMPANY_ID", "SYMBOL"), help="set a Yahoo symbol by hand")
+    ap.add_argument("--name", help="with --set: also rename the company (the old name is kept as an alias)")
     a = ap.parse_args()
     if a.set:
-        set_symbol(int(a.set[0]), a.set[1])
+        set_symbol(int(a.set[0]), a.set[1], a.name)
     else:
         update_prices(recheck=a.recheck)

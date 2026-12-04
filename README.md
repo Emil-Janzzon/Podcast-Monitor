@@ -118,7 +118,8 @@ python -m app.manage retry-errors        # re-queue failed episodes
 python -m app.manage redo-extraction     # re-run the LLM on everything (after a prompt change)
 python -m app.extract --episode 12       # redo one episode
 python -m app.companies duplicates       # list likely duplicate companies (dedupe to merge)
-python -m app.prices --set 42 FLAT-B.ST  # fix a company's price symbol by hand
+python -m app.prices --set 42 FLAT-B.ST  # fix a company's price symbol by hand (merges if another company has it)
+python -m app.prices --set 42 FLAT-B.ST --name "Flat Capital"   # ...and correct a misheard name
 python -m app.weekly --week 2026-W49     # (re)write a weekly brief
 ```
 
