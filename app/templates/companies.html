@@ -2,7 +2,7 @@
 {% from "macros.html" import avatar_box, badge, podcast_select, conv with context %}
 {% block title %}Bolag{% endblock %}
 {% block content %}
-<div class="hero"><h1>Bolag</h1><p class="muted">{{ rows|length }} bolag · <a class="more" href="{{ url_for('duplicates') }}">Dubletter →</a></p></div>
+<div class="hero"><h1>Bolag</h1><p class="muted">{{ rows|length }} bolag · <a class="more" href="{{ url_for('duplicates') }}">Dubletter →</a> · <a class="more" href="{{ url_for('symbols') }}">Kurssymboler →</a></p></div>
 <form class="filters bar">
   <input name="q" value="{{ q }}" placeholder="Sök bolag eller ticker…">
   {{ podcast_select(podcasts, podcast) }}

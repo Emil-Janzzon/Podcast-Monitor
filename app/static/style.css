@@ -303,3 +303,13 @@ body.has-player .playerbar { transform: none; }
 .tag-new { font: 500 10.5px var(--mono); letter-spacing: .08em; color: var(--accent); border: 1px solid currentColor;
   border-radius: 4px; padding: 1px 5px; margin-left: 6px; }
 @media (max-width: 900px) { .grid-2.even { grid-template-columns: 1fr; } }
+
+/* share price symbols page */
+.inline-form { display: inline-flex; gap: 6px; align-items: center; margin: 0; }
+.inline-form input { padding: 5px 8px; font-size: 13px; }
+.sym-company { width: 36%; vertical-align: top; }
+.sym-company .hint { margin-top: 4px; max-width: 46ch; }
+.sym-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px 0; }
+.sym-actions { margin-left: auto; display: inline-flex; gap: 6px; }
+button.ghost { background: transparent; border: 1px solid var(--line); color: var(--muted); }
+button.ghost:hover { color: var(--text); }

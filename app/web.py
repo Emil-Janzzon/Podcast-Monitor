@@ -181,6 +181,44 @@ def duplicates():
     return render_template("duplicates.html", groups=groups, companies=everything, msg=request.args.get("msg"))
 
 
+@app.route("/bolag/symboler", methods=["GET", "POST"])
+def symbols():
+    """Share price symbols: suggestions to accept or reject, and companies still missing one."""
+    from app import universe
+    from app.db import SessionLocal
+    from app.prices import apply_symbol, update_prices
+    s = SessionLocal()
+    try:
+        if request.method == "POST":
+            act, msg, fetch = request.form.get("action"), None, None
+            try:
+                if act == "accept":
+                    msg, fetch = universe.accept(s, _form_int("sid"), rename=bool(request.form.get("rename")))
+                elif act == "reject":
+                    universe.reject(s, _form_int("sid"))
+                elif act == "unlisted":
+                    universe.mark_unlisted(s, _form_int("cid"))
+                    msg = "Markerat som onoterat."
+                elif act == "set":
+                    from app.db import Company
+                    sym = (request.form.get("symbol") or "").strip().upper()
+                    c = s.get(Company, _form_int("cid"))
+                    if c and sym:
+                        msg = apply_symbol(s, c, sym, (request.form.get("name") or "").strip() or None)
+                        fetch = sym
+                s.commit()
+            except ValueError as e:
+                s.rollback()
+                msg = str(e)
+            s.close()
+            if fetch:
+                update_prices(verbose=False, only={fetch})
+            return redirect(url_for("symbols", msg=msg))
+    finally:
+        s.close()
+    return render_template("symbols.html", d=wd.symbol_review(db()), msg=request.args.get("msg"))
+
+
 def _form_int(name):
     try:
         return int(request.form.get(name))

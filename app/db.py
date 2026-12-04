@@ -96,6 +96,33 @@ class Price(Base):
     __table_args__ = (UniqueConstraint("symbol", "day", name="uq_price_day"),)
 
 
+class Ticker(Base):
+    """Reference list of listed companies (FinanceDatabase + Nasdaq Trader), Yahoo symbols."""
+    __tablename__ = "tickers"
+    symbol = Column(String, primary_key=True)
+    name = Column(String, nullable=False)
+    norm = Column(String, index=True)               # folded core name, for matching
+    exchange = Column(String)
+    market = Column(String)
+    country = Column(String)
+    delisted = Column(Boolean, default=False)
+    source = Column(String)
+
+
+class SymbolSuggestion(Base):
+    """A possible Yahoo symbol for a company, waiting for the user to accept or reject."""
+    __tablename__ = "symbol_suggestions"
+    id = Column(Integer, primary_key=True)
+    company_id = Column(Integer, ForeignKey("companies.id"), index=True, nullable=False)
+    symbol = Column(String, nullable=False)
+    name = Column(String)
+    exchange = Column(String)
+    score = Column(Float)
+    status = Column(String, default="pending")      # pending / accepted / rejected
+    created_at = Column(DateTime, default=datetime.utcnow)
+    __table_args__ = (UniqueConstraint("company_id", "symbol", name="uq_suggestion"),)
+
+
 class WeeklyBrief(Base):
     """DeepSeek summary of one week across all podcasts."""
     __tablename__ = "weekly_briefs"

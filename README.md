@@ -30,6 +30,9 @@ stocks actually performed afterwards.
 - **Listen to everything about one company** – a playlist that plays each discussion
   of a stock across all episodes back to back, from start to the next topic.
 - **Full-text search** in all transcripts with clickable timestamps.
+- **Share price symbols that find themselves** – company names are matched against a
+  local list of ~45,000 listed companies, so misheard names ("Minsona") are suggested
+  as the real company (Midsona) for you to confirm with one click.
 - **Company deduplication** – share classes and spellings (`FLAT` / `FLAT B`,
   "Kambi Group plc" / "Kambi") are merged into one company; a UI to merge the rest.
 
@@ -57,6 +60,7 @@ flowchart LR
 | Extract | `app/extract.py` | One LLM call per episode, strict JSON, normalised and validated |
 | Companies | `app/companies.py` | Matching across share classes / spellings, merging |
 | Prices | `app/prices.py` | Resolves Yahoo symbols, verifies the company name, stores daily closes |
+| Ticker list | `app/universe.py` | Reference list of listed companies, exact and fuzzy name matching |
 | Weekly brief | `app/weekly.py` | Summarises the stored analyses (not the transcripts) – about a cent a week |
 | Web | `app/web.py`, `app/webdata.py`, `app/templates/` | Flask + Jinja, read-only SQL |
 
@@ -79,7 +83,11 @@ A few problems that were more interesting than they look:
   only to fix misheard company names and tickers and companies that appear only in the
   show notes are marked as such. Sponsor reads are detected and excluded.
 - **Wrong tickers can't create a fake track record.** A Yahoo symbol is only accepted
-  if Yahoo's company name matches ours.
+  if Yahoo's company name matches ours. Speech-to-text mishears company names, so names
+  are also fuzzy-matched against a reference list of listed companies
+  ([FinanceDatabase](https://github.com/JerBouma/FinanceDatabase) and the Nasdaq Trader
+  symbol directory, refreshed monthly); only exact matches are used automatically,
+  close ones become suggestions to confirm in the web app.
 
 ## Setup
 
@@ -120,6 +128,8 @@ python -m app.extract --episode 12       # redo one episode
 python -m app.companies duplicates       # list likely duplicate companies (dedupe to merge)
 python -m app.prices --set 42 FLAT-B.ST  # fix a company's price symbol by hand (merges if another company has it)
 python -m app.prices --set 42 FLAT-B.ST --name "Flat Capital"   # ...and correct a misheard name
+python -m app.universe --refresh         # download the list of listed companies again
+python -m app.universe --match           # suggest symbols for companies that lack one
 python -m app.weekly --week 2026-W49     # (re)write a weekly brief
 ```
 
@@ -144,7 +154,7 @@ app/
   discover.py, rss.py, download.py         fetching
   transcribe_local.py, ads.py              transcription and ad detection
   extract.py, companies.py                 LLM analysis and company matching
-  prices.py, weekly.py                     track record and weekly brief
+  prices.py, universe.py, weekly.py        track record, ticker list and weekly brief
   db.py, config.py, manage.py              storage, settings, maintenance
   web.py, webdata.py, templates/, static/  web app
 ```

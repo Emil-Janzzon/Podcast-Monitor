@@ -707,6 +707,39 @@ def trends(conn, days=7, weeks_back=8, podcast_id=None, sort="talked"):
     }
 
 
+def symbol_review(conn):
+    """Companies without a share price symbol, with any suggestions from the ticker list."""
+    have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    rows = conn.execute("""
+        SELECT c.id, c.name, c.ticker, c.exchange, c.listed, COUNT(m.id) AS mentions,
+               MAX(COALESCE(m.importance, 2)) AS importance, MAX(e.published_at) AS last_seen
+        FROM companies c JOIN episode_company_mentions m ON m.company_id = c.id
+        JOIN episodes e ON e.id = m.episode_id
+        WHERE COALESCE(c.yahoo_symbol, '-') = '-'
+        GROUP BY c.id ORDER BY importance DESC, mentions DESC, c.name""").fetchall()
+    sugg = {}
+    if "symbol_suggestions" in have:
+        for r in conn.execute("SELECT * FROM symbol_suggestions WHERE status = 'pending' ORDER BY score DESC"):
+            sugg.setdefault(r["company_id"], []).append(dict(r))
+    out = []
+    for r in rows:
+        d = dict(r)
+        note = conn.execute("""SELECT m.notes_json, pd.name FROM episode_company_mentions m
+            JOIN episodes e ON e.id = m.episode_id JOIN podcasts pd ON pd.id = e.podcast_id
+            WHERE m.company_id = ? ORDER BY COALESCE(m.importance, 2) DESC LIMIT 1""", (r["id"],)).fetchone()
+        n = loads(note["notes_json"], {}) if note else {}
+        d["hint"] = " ".join((n.get("points") or [])[:2])
+        d["podcast"] = note["name"] if note else ""
+        d["suggestions"] = sugg.get(r["id"], [])
+        out.append(d)
+    return {
+        "suggested": [d for d in out if d["suggestions"]],
+        "listed": [d for d in out if not d["suggestions"] and d["listed"] != 0],
+        "unlisted": [d for d in out if not d["suggestions"] and d["listed"] == 0],
+        "pending": sum(len(d["suggestions"]) for d in out),
+    }
+
+
 # ---------------------------------------------------------------- weekly briefs
 
 def weekly_briefs(conn):

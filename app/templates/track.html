@@ -27,7 +27,7 @@
   <div><b>{{ pct(t.bull.hit, False) if t.bull.n else '–' }}</b><span>av köpvärda slog index</span></div>
   <div><b>{{ pct(t.bear.hit, False) if t.bear.n else '–' }}</b><span>av negativa (1–2) gick sämre än index · {{ t.bear.n }} st</span></div>
 </div>
-{% if d.count and t.priced < d.count %}<p class="muted small">{% if d.unpriced %}{{ d.unpriced }} åsikter saknar kursdata (onoterade bolag, eller ingen kurs hittad – rätta med <code>python -m app.prices --set ID SYMBOL</code>). {% endif %}{% if d.too_new %}{{ d.too_new }} är för nya – ingen stängningskurs efter avsnittet än.{% endif %}</p>{% endif %}
+{% if d.count and t.priced < d.count %}<p class="muted small">{% if d.unpriced %}{{ d.unpriced }} åsikter saknar kursdata (onoterade bolag, eller ingen kurs hittad – rätta under <a href="{{ url_for('symbols') }}">Bolag → Kurssymboler</a>). {% endif %}{% if d.too_new %}{{ d.too_new }} är för nya – ingen stängningskurs efter avsnittet än.{% endif %}</p>{% endif %}
 {% if not d.count %}<p class="notice">Inga åsikter med kursdata än. Kurser hämtas automatiskt efter analysen, eller kör <code>python -m app.prices</code>.</p>{% endif %}
 
 {% if d.podcasts %}

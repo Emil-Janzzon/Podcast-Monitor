@@ -136,12 +136,13 @@ SEARCH_URL = "https://query1.finance.yahoo.com/v1/finance/search"
 # Yahoo exchange codes for main listings, by market. Secondary listings (Frankfurt,
 # Munich, OTC "PNK", Brazilian BDRs ...) are never picked.
 HOME_EXCHANGES = {
-    ".ST": {"STO"}, ".OL": {"OSL"}, ".CO": {"CPH"}, ".HE": {"HEL"}, ".DE": {"GER"},
+    ".ST": {"STO", "OSTO"}, ".OL": {"OSL"}, ".CO": {"CPH"}, ".HE": {"HEL"}, ".DE": {"GER"},
     ".L": {"LSE"}, ".TO": {"TOR", "VAN"}, ".PA": {"PAR"}, ".AS": {"AMS"},
     "": {"NMS", "NYQ", "NGM", "NCM", "ASE", "PCX", "BTS"},
 }
 MAIN_EXCHANGES = ["STO", "OSL", "CPH", "HEL", "NMS", "NYQ", "NGM", "NCM", "ASE", "GER", "LSE",
-                  "PAR", "AMS", "TOR", "VAN", "KSC", "JPX", "HKG", "SWX", "MIL", "MCE", "CCC"]
+                  "PAR", "AMS", "TOR", "VAN", "KSC", "JPX", "HKG", "SWX", "MIL", "MCE", "CCC",
+                  "OSTO", "KOE", "TLV", "ATH", "JKT", "IOB"]   # OSTO: some Stockholm small caps
 
 
 def _name_variants(company, aliases):
@@ -161,7 +162,7 @@ GENERIC_WORDS = {"nordic", "nordiska", "svenska", "swedish", "sweden", "scandina
                  "solar", "health", "pharma", "tech", "technology", "gaming", "media", "group", "industries",
                  "industri", "fastigheter", "properties", "property", "systems", "solutions"}
 LEGAL_WORDS = {"inc", "ltd", "corp", "corporation", "plc", "ab", "publ", "asa", "as", "sa", "se", "nv",
-               "ag", "oyj", "co", "the", "holding", "holdings", "group", "limited", "company"}
+               "ag", "oyj", "co", "the", "holding", "holdings", "group", "limited", "company", "pbc", "llc", "lp"}
 
 
 def strict_name_match(names, yahoo_name, home=True):
@@ -299,16 +300,21 @@ def exact_name_match(names, yahoo_name):
     return False
 
 
+def _nordic_or_us(symbol):
+    return "." not in symbol or symbol.endswith(NORDIC_SUFFIXES)
+
+
 def resolve_symbol(company):
     import json
     aliases = json.loads(company.aliases_json or "[]")
     names = _name_variants(company, aliases)
     if company.listed is False:
-        # thought to be unlisted: only an unmistakable name match counts
+        # thought to be unlisted: only an unmistakable name match on a Nordic or US
+        # market counts ('Igloo', bought by Dometic, is not IGLOO Corporation in Korea)
         sym = (_try(candidates(company.ticker, company.exchange), names, exact=True)
                or search_symbol(company, aliases, exact=True)
                or _try(name_guesses(company, aliases), names, exact=True))
-        return sym
+        return sym if sym and _nordic_or_us(sym) else None
     sym = _try(candidates(company.ticker, company.exchange), names)
     if sym:
         return sym
@@ -350,22 +356,36 @@ def update_prices(recheck=False, verbose=True, only=None):
                       .join(Episode, Episode.id == EpisodeCompanyMention.episode_id)
                       .group_by(EpisodeCompanyMention.company_id).all())
         now = datetime.utcnow()
-        found = 0
+        found = suggested = 0
+        index = None
+        if not only:
+            from . import universe
+            try:
+                universe.refresh(verbose=verbose)       # monthly; a network hiccup is not fatal
+            except Exception as e:
+                print(f"[prices] could not refresh the ticker list: {e}")
         for c in ([] if only else db.query(Company).filter(Company.id.in_(list(firsts))).all()):
             # companies the analysis called unlisted are looked up too: the model's idea of
             # what is listed is often out of date (new IPOs), and a match needs the full name
             stale = not c.price_checked_at or (now - c.price_checked_at).days >= RECHECK_DAYS
             if c.yahoo_symbol is None or (c.yahoo_symbol == NONE and (recheck or stale)):
-                sym = resolve_symbol(c)
-                c.yahoo_symbol = sym or NONE
-                c.price_checked_at = now
+                if index is None:
+                    index = universe.Index(db)
+                name = c.name
+                sym = universe.auto_symbol(index, c) or resolve_symbol(c)
                 if sym:
-                    c.listed = True
-                fix_ticker(c, sym)
+                    msg = apply_symbol(db, c, sym)          # merges if another company has it
+                    found += 1
+                else:
+                    c.yahoo_symbol = NONE
+                    c.price_checked_at = now
+                    suggested += universe.suggest(db, index, c)
+                    msg = f"{name} -> no price found"
                 db.commit()
                 if verbose:
-                    print(f"[prices] {c.name} ({c.ticker}) -> {sym or 'no price found'}")
-                found += bool(sym)
+                    print(f"[prices] {msg}")
+        if verbose and suggested:
+            print(f"[prices] {suggested} new symbol suggestion(s) to review under Bolag -> Kurssymboler")
 
         # which symbols need prices, and from when
         need = {}
@@ -395,35 +415,43 @@ def update_prices(recheck=False, verbose=True, only=None):
         db.close()
 
 
-def set_symbol(company_id, symbol, name=None):
-    """Fix a company by hand: check the symbol exists on Yahoo, merge into the company
-    that already has it (a misheard duplicate), or set it and mark the company listed."""
-    import json
+def apply_symbol(db, c, symbol, name=None):
+    """Give company `c` a Yahoo symbol: merge it into the company that already has the
+    symbol (a misheard duplicate), or set it and mark the company listed. Returns a
+    message; raises ValueError if Yahoo has no prices for the symbol."""
     from .companies import merge
-    init_db()
     meta, rows = fetch_chart(symbol)
     if not rows:
-        raise SystemExit(f"Yahoo has no prices for {symbol} - check the symbol (e.g. ABC-B.ST, ABC.OL, ABC)")
+        raise ValueError(f"Yahoo has no prices for {symbol} - check the symbol (e.g. ABC-B.ST, ABC.OL, ABC)")
     yname = (meta or {}).get("longName") or (meta or {}).get("shortName") or "?"
+    owner = db.query(Company).filter(Company.yahoo_symbol == symbol, Company.id != c.id).first()
+    if owner:
+        old = c.name
+        merge(db, owner, c)
+        if name:
+            _rename(owner, name)
+        return f"{old} merged into #{owner.id} {owner.name} ({symbol}, Yahoo: {yname})"
+    c.yahoo_symbol = symbol
+    c.listed = True
+    c.price_checked_at = datetime.utcnow()
+    fix_ticker(c, symbol)
+    if name:
+        _rename(c, name)
+    return f"#{c.id} {c.name} -> {symbol} (Yahoo: {yname})"
+
+
+def set_symbol(company_id, symbol, name=None):
+    """Command-line version of apply_symbol, then fetch the prices for the symbol."""
+    init_db()
     db = SessionLocal()
     try:
         c = db.get(Company, company_id)
         if not c:
             raise SystemExit("no such company")
-        owner = (db.query(Company).filter(Company.yahoo_symbol == symbol, Company.id != c.id).first())
-        if owner:
-            merge(db, owner, c)
-            print(f"{c.name} merged into #{owner.id} {owner.name} ({symbol}, Yahoo: {yname})")
-            if name:
-                _rename(owner, name)
-        else:
-            c.yahoo_symbol = symbol
-            c.listed = True
-            c.price_checked_at = datetime.utcnow()
-            fix_ticker(c, symbol)
-            if name:
-                _rename(c, name)
-            print(f"#{c.id} {c.name} -> {symbol} (Yahoo: {yname})")
+        try:
+            print(apply_symbol(db, c, symbol, name))
+        except ValueError as e:
+            raise SystemExit(str(e))
         db.commit()
     finally:
         db.close()

@@ -6,3 +6,4 @@ python-dotenv
 openai>=1.40
 tqdm
 flask>=3.0
+rapidfuzz

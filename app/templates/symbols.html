@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% from "macros.html" import section with context %}
+{% block title %}Kurssymboler{% endblock %}
+
+{% macro company_cell(c) -%}
+<a href="{{ url_for('company_page', company_id=c.id) }}"><b>{{ c.name }}</b></a>
+{% if c.ticker %}<span class="ticker">{{ c.ticker }}</span>{% endif %}
+<span class="muted small">#{{ c.id }} · {{ c.mentions }} {{ 'omnämnande' if c.mentions == 1 else 'omnämnanden' }}{% if c.podcast %} · {{ c.podcast }}{% endif %}</span>
+{% if c.hint %}<div class="muted small hint">{{ c.hint }}</div>{% endif %}
+{%- endmacro %}
+
+{% macro manual(c) -%}
+<form method="post" class="inline-form">
+  <input type="hidden" name="action" value="set"><input type="hidden" name="cid" value="{{ c.id }}">
+  <input name="symbol" placeholder="Yahoo-symbol, t.ex. ABC-B.ST" size="18">
+  <input name="name" placeholder="Rätt namn (valfritt)" size="16">
+  <button>Spara</button>
+</form>
+{%- endmacro %}
+
+{% macro unlisted_btn(c, label='Onoterat') -%}
+<form method="post" class="inline-form"><input type="hidden" name="action" value="unlisted"><input type="hidden" name="cid" value="{{ c.id }}">
+  <button class="ghost" title="Inte börsnoterat (eller avnoterat) – sluta leta">{{ label }}</button></form>
+{%- endmacro %}
+
+{% block content %}
+<a class="back" href="{{ url_for('company_list') }}">← Bolag</a>
+<div class="hero"><div><h1>Kurssymboler</h1>
+  <p class="muted">Bolag som saknar aktiekurs, och därför inte syns i track recordet. Förslagen kommer från en lista över
+    noterade bolag och kan vara felhörda namn ("Minsona" → Midsona). Symbolen är den i Yahoo-adressen:
+    finance.yahoo.com/quote/<b>WSG.ST</b>. Finns symbolen redan hos ett annat bolag slås de ihop.</p></div></div>
+{% if msg %}<p class="notice {{ 'ok' if not msg.startswith('Yahoo has no') }}">{{ msg }}</p>{% endif %}
+
+{{ section("Förslag att granska (" ~ d.suggested|length ~ " bolag)") }}
+{% if d.suggested %}
+<div class="panel">
+<table class="ctable"><tbody>
+{% for c in d.suggested %}
+  <tr class="static">
+    <td class="sym-company">{{ company_cell(c) }}</td>
+    <td>
+      {% for s in c.suggestions %}
+      <div class="sym-row">
+        <span class="ticker">{{ s.symbol }}</span> {{ s.name }} <span class="muted small">{{ s.exchange }} · {{ s.score|round|int }} % lika</span>
+        <span class="sym-actions">
+          <form method="post" class="inline-form"><input type="hidden" name="action" value="accept"><input type="hidden" name="sid" value="{{ s.id }}"><button>Rätt</button></form>
+          <form method="post" class="inline-form"><input type="hidden" name="action" value="accept"><input type="hidden" name="sid" value="{{ s.id }}"><input type="hidden" name="rename" value="1"><button class="ghost" title="Byt också namn till {{ s.name }}">Rätt + byt namn</button></form>
+          <form method="post" class="inline-form"><input type="hidden" name="action" value="reject"><input type="hidden" name="sid" value="{{ s.id }}"><button class="ghost">Fel</button></form>
+        </span>
+      </div>
+      {% endfor %}
+      <div class="sym-row muted small">Inget av dem? {{ manual(c) }} {{ unlisted_btn(c) }}</div>
+    </td>
+  </tr>
+{% endfor %}
+</tbody></table>
+</div>
+{% else %}
+<p class="notice ok">Inga förslag att granska.</p>
+{% endif %}
+
+{{ section("Noterade utan symbol (" ~ d.listed|length ~ ")") }}
+{% if d.listed %}
+<div class="panel">
+<table class="ctable"><tbody>
+{% for c in d.listed %}
+  <tr class="static"><td class="sym-company">{{ company_cell(c) }}</td><td class="num">{{ manual(c) }} {{ unlisted_btn(c) }}</td></tr>
+{% endfor %}
+</tbody></table>
+</div>
+{% else %}
+<p class="notice ok">Alla noterade bolag har en symbol.</p>
+{% endif %}
+
+<details class="shownotes">
+  <summary>Markerade som onoterade ({{ d.unlisted|length }}) – rätta om något faktiskt är börsnoterat</summary>
+  <div class="panel">
+  <table class="ctable"><tbody>
+  {% for c in d.unlisted %}
+    <tr class="static"><td class="sym-company">{{ company_cell(c) }}</td><td class="num">{{ manual(c) }}</td></tr>
+  {% endfor %}
+  </tbody></table>
+  </div>
+</details>
+{% endblock %}

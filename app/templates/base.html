@@ -17,7 +17,7 @@
       <a href="{{ url_for('trends') }}" class="{{ 'on' if nav == 'trends' }}">Trendar</a>
       <a href="{{ url_for('weeks') }}" class="{{ 'on' if nav in ('weeks','week_page') }}">Veckobrev</a>
       <a href="{{ url_for('episode_list') }}" class="{{ 'on' if nav in ('episode_list','episode_page') }}">Avsnitt</a>
-      <a href="{{ url_for('company_list') }}" class="{{ 'on' if nav in ('company_list','company_page','duplicates') }}">Bolag</a>
+      <a href="{{ url_for('company_list') }}" class="{{ 'on' if nav in ('company_list','company_page','duplicates','symbols') }}">Bolag</a>
       <a href="{{ url_for('track') }}" class="{{ 'on' if nav == 'track' }}">Track record</a>
       <a href="{{ url_for('search') }}" class="{{ 'on' if nav == 'search' }}">Sök</a>
       <a href="{{ url_for('status') }}" class="{{ 'on' if nav == 'status' }}">Status</a>
