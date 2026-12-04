@@ -205,7 +205,7 @@ def strict_name_match(names, yahoo_name, home=True):
     return False
 
 
-def search_symbol(company, aliases):
+def search_symbol(company, aliases, exact=False):
     """Look the company up by name (and ticker) in Yahoo's search."""
     names = _name_variants(company, aliases)
     want_ticker = base_ticker(company.ticker) if company.ticker else None
@@ -230,7 +230,7 @@ def search_symbol(company, aliases):
             same_ticker = want_ticker and base_ticker(sym.split(".")[0].replace("-", " ")) == want_ticker
             # the name must match; an equal ticker only ranks higher (the podcast's
             # ticker can be wrong: KLAR on Stockholm is Klaria Pharma, not Klarna)
-            if strict_name_match(names, yname, home=exch in home):
+            if (exact_name_match(names, yname) if exact else strict_name_match(names, yname, home=exch in home)):
                 rank = (0 if same_ticker else 1, 0 if exch in home else 1, MAIN_EXCHANGES.index(exch))
                 found.append((rank, sym))
         time.sleep(0.2)
@@ -241,21 +241,84 @@ def search_symbol(company, aliases):
     return None
 
 
+def name_guesses(company, aliases=()):
+    """Nordic symbols built from the name: Yahoo's search misses many small Swedish
+    companies whose symbol is simply the name ('Söder Sportfiske' -> SODER.ST,
+    'Alligo' -> ALLIGO-B.ST, 'I-Tech' -> ITECH.ST)."""
+    suffix = _suffix_for(company.exchange)
+    if suffix not in (None, ".ST", ".OL", ".CO", ".HE"):
+        return []
+    sufs = [suffix] if suffix else [".ST", ".OL", ".CO", ".HE"]
+    roots = []
+    for n in _name_variants(company, list(aliases))[:2]:
+        words = [w for w in re.split(r"[^a-z0-9]+", _fold(re.sub(r"\(.*?\)", "", n))) if w]
+        words = [w for w in words if w not in LEGAL_WORDS] or words
+        if not words:
+            continue
+        joined = "".join(words)
+        first = words[0] if len(words[0]) >= 3 else joined
+        roots += [first, joined[:6], first[:4], joined[:4]]
+        if "-" in n:
+            roots.append("".join(re.split(r"[^a-z0-9]+", _fold(n.split("(")[0]))))
+    out = []
+    for r in dict.fromkeys(x.upper() for x in roots if len(x) >= 2):
+        for suf in sufs[:1]:
+            out += [f"{r}{suf}", f"{r}-B{suf}"]
+        out += [f"{r}{suf}" for suf in sufs[1:]]
+    return list(dict.fromkeys(out))[:14]
+
+
+def _try(symbols, names, home=True, exact=False):
+    for sym in symbols:
+        meta, rows = fetch_chart(sym)
+        time.sleep(0.15)
+        if not rows:
+            continue
+        yname = "  ".join(filter(None, [meta.get("longName"), meta.get("shortName")]))
+        if is_bond(yname):
+            continue
+        if exact:
+            if exact_name_match(names, yname):
+                return sym
+        elif sym.endswith("-USD") or strict_name_match(names, yname, home=home):
+            return sym
+    return None
+
+
+def exact_name_match(names, yahoo_name):
+    """Stricter test for companies the analysis thought were unlisted: Yahoo's name must
+    start with ours and add only generic words ('Noba' = 'NOBA Bank Group AB', but
+    'Connect' is not 'Connect Biopharma' and 'Offshore' is not 'BW Offshore')."""
+    def core(n):
+        return [w for w in re.split(r"[^a-z0-9&]+", _fold(re.sub(r"\(.*?\)", "", n or ""))) if w and w not in LEGAL_WORDS]
+    theirs = core(yahoo_name.split("  ")[0]) if yahoo_name else []
+    for n in names:
+        ours = core(n)
+        if ours and theirs[:len(ours)] == ours and all(w in GENERIC_WORDS for w in theirs[len(ours):]):
+            return True
+    return False
+
+
 def resolve_symbol(company):
     import json
     aliases = json.loads(company.aliases_json or "[]")
-    for sym in candidates(company.ticker, company.exchange):
-        meta, rows = fetch_chart(sym)
-        if not rows:
-            continue
-        yname = " ".join(filter(None, [meta.get("longName"), meta.get("shortName")]))
-        if is_bond(yname):
-            continue
-        if sym.endswith("-USD") or strict_name_match(_name_variants(company, aliases), yname):
-            return sym
-        time.sleep(0.2)
+    names = _name_variants(company, aliases)
+    if company.listed is False:
+        # thought to be unlisted: only an unmistakable name match counts
+        sym = (_try(candidates(company.ticker, company.exchange), names, exact=True)
+               or search_symbol(company, aliases, exact=True)
+               or _try(name_guesses(company, aliases), names, exact=True))
+        return sym
+    sym = _try(candidates(company.ticker, company.exchange), names)
+    if sym:
+        return sym
     # wrong or missing ticker from the podcast analysis: search by company name
-    return search_symbol(company, aliases)
+    sym = search_symbol(company, aliases)
+    if sym:
+        return sym
+    # Yahoo's search misses many small Nordic companies: guess the symbol from the
+    # name, and require every word of our name in Yahoo's (a guess must not misfire)
+    return _try(name_guesses(company, aliases), names, home=False)
 
 
 def fix_ticker(company, symbol):
@@ -277,7 +340,8 @@ def _store(db, symbol, rows):
             db.add(Price(symbol=symbol, day=day, close=close))
 
 
-def update_prices(recheck=False, verbose=True):
+def update_prices(recheck=False, verbose=True, only=None):
+    """Resolve symbols and top up prices. `only`: just fetch prices for these symbols."""
     init_db()
     db = SessionLocal()
     try:
@@ -287,17 +351,16 @@ def update_prices(recheck=False, verbose=True):
                       .group_by(EpisodeCompanyMention.company_id).all())
         now = datetime.utcnow()
         found = 0
-        for c in db.query(Company).filter(Company.id.in_(list(firsts))).all():
-            is_crypto = bool(c.ticker) and c.ticker.upper().lstrip("$") in CRYPTO
-            if c.listed is False and not is_crypto:
-                continue
-            if not c.ticker and not c.listed:   # unknown and no ticker: most likely unlisted
-                continue
+        for c in ([] if only else db.query(Company).filter(Company.id.in_(list(firsts))).all()):
+            # companies the analysis called unlisted are looked up too: the model's idea of
+            # what is listed is often out of date (new IPOs), and a match needs the full name
             stale = not c.price_checked_at or (now - c.price_checked_at).days >= RECHECK_DAYS
             if c.yahoo_symbol is None or (c.yahoo_symbol == NONE and (recheck or stale)):
                 sym = resolve_symbol(c)
                 c.yahoo_symbol = sym or NONE
                 c.price_checked_at = now
+                if sym:
+                    c.listed = True
                 fix_ticker(c, sym)
                 db.commit()
                 if verbose:
@@ -307,6 +370,8 @@ def update_prices(recheck=False, verbose=True):
         # which symbols need prices, and from when
         need = {}
         for c in db.query(Company).filter(Company.yahoo_symbol.isnot(None), Company.yahoo_symbol != NONE):
+            if only and c.yahoo_symbol not in only:
+                continue
             if c.id in firsts and firsts[c.id]:
                 start = firsts[c.id].date() - timedelta(days=7)
                 need[c.yahoo_symbol] = min(need.get(c.yahoo_symbol, start), start)
@@ -362,7 +427,7 @@ def set_symbol(company_id, symbol, name=None):
         db.commit()
     finally:
         db.close()
-    update_prices(verbose=False)
+    update_prices(verbose=False, only={symbol})
 
 
 def _rename(c, name):
