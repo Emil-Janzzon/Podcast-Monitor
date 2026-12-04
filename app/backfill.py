@@ -13,7 +13,7 @@ from .pipeline import run_extras
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--batch-size", type=int, default=5,
+    parser.add_argument("--batch-size", type=int, default=10,
                          help="How many episodes to process per stage per run")
     parser.add_argument("--retry-errors", action="store_true",
                         help="Re-queue previously failed episodes first")

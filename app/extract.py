@@ -19,6 +19,7 @@ from openai import OpenAI
 from .ads import remove_ads
 from .companies import find_company
 from .config import (DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL, DEEPSEEK_MODEL, DEEPSEEK_MAX_TOKENS,
+                     DEEPSEEK_MAX_TOKENS_CEILING,
                      DEEPSEEK_THINKING, EXTRACT_OFFPEAK_ONLY, AD_PREFILTER)
 from .db import (SessionLocal, init_db, Episode, Podcast, Transcript, EpisodeSummary,
                  Company, EpisodeCompanyMention)
@@ -282,6 +283,7 @@ def normalize_result(r):
 def call_llm(user_content, retries=3):
     last_err = None
     extra = {} if DEEPSEEK_THINKING else {"thinking": {"type": "disabled"}}
+    max_tokens = DEEPSEEK_MAX_TOKENS
     for attempt in range(1, retries + 1):
         try:
             resp = client().chat.completions.create(
@@ -290,12 +292,18 @@ def call_llm(user_content, retries=3):
                           {"role": "user", "content": user_content}],
                 response_format={"type": "json_object"},
                 temperature=0.2,
-                max_tokens=DEEPSEEK_MAX_TOKENS,
+                max_tokens=max_tokens,
                 extra_body=extra,
             )
             choice = resp.choices[0]
             if choice.finish_reason == "length":
-                raise RuntimeError("response was cut off (raise DEEPSEEK_MAX_TOKENS)")
+                # a long episode with many companies: give the next attempt more room
+                bigger = min(max_tokens * 2, DEEPSEEK_MAX_TOKENS_CEILING)
+                msg = f"response was cut off at {max_tokens} tokens"
+                if bigger == max_tokens:
+                    raise RuntimeError(msg + " (the ceiling, DEEPSEEK_MAX_TOKENS_CEILING)")
+                max_tokens = bigger
+                raise RuntimeError(msg + f", retrying with {bigger}")
             if not (choice.message.content or "").strip():
                 raise RuntimeError("empty response")
             return normalize_result(parse_json_loose(choice.message.content)), _usage(resp)

@@ -94,6 +94,9 @@ def not_found(_e):
 @app.route("/")
 def home():
     days = _int("days", 30)
+    tdays = _int("tdays", 7)
+    if tdays not in (7, 14, 30):
+        tdays = 7
     pid = _int("podcast")
     return render_template(
         "home.html",
@@ -102,7 +105,8 @@ def home():
         top=wd.top_companies(db(), days or None, pid, limit=10),
         latest=wd.top_companies(db(), days or None, pid, sort="latest", limit=8),
         episodes=wd.episodes(db(), podcast_id=pid, limit=6),
-        trend=wd.trending(db(), 7),
+        trend=wd.trending(db(), tdays),
+        tdays=tdays,
         briefs=wd.weekly_briefs(db())[:1],
     )
 
@@ -191,6 +195,17 @@ def track():
     data = wd.track_record(db(), days or None, _int("podcast"), conv)
     return render_template("track.html", d=data, days=days, conv=conv, podcast=_int("podcast"),
                            podcasts=wd.podcasts(db()), CONV=wd.CONV_LABEL)
+
+
+@app.route("/trendar")
+def trends():
+    days = _int("days", 7)
+    if days not in (7, 14, 30):
+        days = 7
+    pid = _int("podcast")
+    sort = request.args.get("sort", "talked")
+    return render_template("trends.html", t=wd.trends(db(), days, podcast_id=pid, sort=sort), days=days,
+                           podcast=pid, podcasts=wd.podcasts(db()))
 
 
 @app.route("/vecka")

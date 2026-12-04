@@ -27,7 +27,7 @@
 
 <div class="grid-2">
   <section>
-    <div class="section-row">{{ section("Trendar (7 dagar)") }}</div>
+    <div class="section-row">{{ section("Trendar") }}<div class="seg">{% for d in (7, 14, 30) %}<a href="{{ url_with(tdays=d) }}" class="{{ 'on' if tdays == d }}">{{ d }} d</a>{% endfor %}</div></div>
     <div class="panel">
       <ol class="rank">
       {% for r in trend.hot[:8] %}
@@ -36,13 +36,13 @@
           <span class="rank-meta">{{ r.recent }} avsnitt i {{ r.pods }} poddar · normalt {{ '%.1f'|format(r.expected) }}</span></span>
           {{ conv(r.conviction, label=False) }}</a></li>
       {% else %}
-        <li class="empty">{% if trend.history_weeks < 2 %}Trender kräver några veckors historik (nu {{ trend.history_weeks }} v). Bolag som nämns i flera poddar visas här när det finns underlag.{% else %}Inget bolag sticker ut den här veckan.{% endif %}</li>
+        <li class="empty">{% if trend.history_weeks < 2 %}Trender kräver några veckors historik (nu {{ trend.history_weeks }} v). Bolag som nämns i flera poddar visas här när det finns underlag.{% else %}Inget bolag sticker ut just nu.{% endif %}</li>
       {% endfor %}
       </ol>
     </div>
   </section>
   <section>
-    <div class="section-row">{{ section("Nya namn") }}</div>
+    <div class="section-row">{{ section("Nya namn") }}<a class="more" href="{{ url_for('trends', days=tdays) }}">Alla trender →</a></div>
     <div class="panel">
       <ol class="rank">
       {% for r in trend.new[:8] %}
@@ -51,7 +51,7 @@
           <span class="rank-meta">första gången {{ r.first_seen[:10] }} · {{ r.recent }} avsnitt</span></span>
           {{ conv(r.conviction, label=False) }}</a></li>
       {% else %}
-        <li class="empty">Inga nya bolag de senaste 7 dagarna.</li>
+        <li class="empty">Inga nya bolag de senaste {{ tdays }} dagarna.</li>
       {% endfor %}
       </ol>
       {% if trend.history_weeks < 2 and trend.new %}<p class="muted small pad">Med {{ trend.history_weeks }} veckors historik är nästan allt "nytt" – listan blir skarpare när mer historik finns.</p>{% endif %}

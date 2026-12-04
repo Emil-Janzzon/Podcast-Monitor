@@ -1,0 +1,156 @@
+{% extends "base.html" %}
+{% from "macros.html" import avatar_box, section, podcast_select, conv, ret with context %}
+{% block title %}Trendar{% endblock %}
+
+{% macro spark(weeks) -%}
+{% set top = (weeks|max) or 1 %}
+<span class="spark" title="Avsnitt per vecka, de senaste {{ weeks|length }} veckorna">{% for v in weeks %}<i class="{{ 'last' if loop.last }}" style="height: {{ (8 + 92 * v / top)|round|int if v else 4 }}%"></i>{% endfor %}</span>
+{%- endmacro %}
+
+{% macro name_cell(r) -%}
+<span class="rank-name">{{ r.name }}{% if r.ticker %} <span class="ticker">{{ r.ticker }}</span>{% endif %}</span>
+{%- endmacro %}
+
+{% macro mood_list(rows, empty) %}
+<ol class="rank">
+{% for r in rows %}
+  <li><a href="{{ url_for('company_page', company_id=r.id) }}">{{ avatar_box(r.name) }}
+    <span class="rank-main">{{ name_cell(r) }}
+      <span class="rank-meta">{{ r.conv_now|length }} {{ 'diskussion' if r.conv_now|length == 1 else 'diskussioner' }} · {{ r.podcasts|join(', ') }}</span></span>
+    <span class="mood-num">{{ '%.1f'|format(r.conviction) }}</span>{{ conv(r.conviction, label=False) }}</a></li>
+{% else %}
+  <li class="empty">{{ empty }}</li>
+{% endfor %}
+</ol>
+{% endmacro %}
+
+{% macro shift_list(rows, empty) %}
+<ol class="rank">
+{% for r in rows[:10] %}
+  <li><a href="{{ url_for('company_page', company_id=r.id) }}">{{ avatar_box(r.name) }}
+    <span class="rank-main">{{ name_cell(r) }}
+      <span class="rank-meta">från {{ '%.1f'|format(r.conv_prior) }} till {{ '%.1f'|format(r.conviction) }} · {{ r.recent }} avsnitt nu</span></span>
+    <span class="shift {{ 'pos' if r.shift > 0 else 'neg' }}">{{ '%+.1f'|format(r.shift) }}</span></a></li>
+{% else %}
+  <li class="empty">{{ empty }}</li>
+{% endfor %}
+</ol>
+{% endmacro %}
+
+{% block content %}
+<div class="hero">
+  <div>
+    <h1>Trendar</h1>
+    <p class="muted">Vad poddarna pratar om just nu, jämfört med de {{ t.weeks_back }} veckorna innan –
+      och hur positiva de är. {{ t.companies }} bolag i {{ t.episodes }} avsnitt de senaste {{ days }} dagarna.</p>
+  </div>
+</div>
+<form class="filters bar">
+  <div class="seg">{% for d in (7, 14, 30) %}<a href="{{ url_with(days=d) }}" class="{{ 'on' if days == d }}">{{ d }} dagar</a>{% endfor %}</div>
+  <input type="hidden" name="days" value="{{ days }}"><input type="hidden" name="sort" value="{{ t.sort }}">
+  {{ podcast_select(podcasts, podcast) }}
+</form>
+{% if t.history_weeks < 2 %}<p class="notice">Bara {{ t.history_weeks }} veckors historik än – "ökar" och "nytt" blir skarpare när det finns mer att jämföra med.</p>{% endif %}
+
+<div class="grid-2 even">
+  <section>
+    <div class="section-row">{{ section("Mest positiva") }}</div>
+    <div class="panel">{{ mood_list(t.bullish, "Inga tydligt positiva bolag under perioden.") }}</div>
+  </section>
+  <section>
+    <div class="section-row">{{ section("Mest negativa") }}</div>
+    <div class="panel">{{ mood_list(t.bearish, "Inga tydligt negativa bolag under perioden.") }}</div>
+  </section>
+</div>
+<p class="muted small">Snittövertygelse 1–5 över riktiga diskussioner (omnämnanden i förbigående räknas inte). 3 = neutral.</p>
+
+<div class="grid-2 even">
+  <section>
+    <div class="section-row">{{ section("Ökar mest") }}</div>
+    <div class="panel">
+      <ol class="rank">
+      {% for r in t.hot[:12] %}
+        <li><a href="{{ url_for('company_page', company_id=r.id) }}">{{ avatar_box(r.name) }}
+          <span class="rank-main">{{ name_cell(r) }}
+            <span class="rank-meta">{{ r.recent }} avsnitt i {{ r.n_pods }} poddar · normalt {{ '%.1f'|format(r.expected) }}</span></span>
+          {{ spark(r.weeks) }}{{ conv(r.conviction, label=False) }}</a></li>
+      {% else %}
+        <li class="empty">Inget bolag sticker ut under perioden.</li>
+      {% endfor %}
+      </ol>
+    </div>
+  </section>
+  <section>
+    <div class="section-row">{{ section("Nya namn") }}</div>
+    <div class="panel">
+      <ol class="rank">
+      {% for r in t.new[:12] %}
+        <li><a href="{{ url_for('company_page', company_id=r.id) }}">{{ avatar_box(r.name) }}
+          <span class="rank-main">{{ name_cell(r) }}
+            <span class="rank-meta">första gången {{ r.first_seen }} · {{ r.recent }} avsnitt · {{ r.podcasts|join(', ') }}</span></span>
+          {{ conv(r.conviction, label=False) }}</a></li>
+      {% else %}
+        <li class="empty">Inga nya bolag under perioden.</li>
+      {% endfor %}
+      </ol>
+    </div>
+  </section>
+</div>
+
+<div class="section-row">
+  {{ section("Mest omtalade") }}
+  <div class="seg">
+    {% for key, label in [("talked", "Mest omtalade"), ("conviction", "Övertygelse"), ("move", "Kurs")] %}
+    <a href="{{ url_with(sort=key) }}" class="{{ 'on' if t.sort == key }}">{{ label }}</a>{% endfor %}
+  </div>
+</div>
+<div class="panel">
+<table class="ctable">
+  <thead><tr><th>Bolag</th><th class="num">Avsnitt</th><th class="num">Poddar</th><th class="num">Normalt</th>
+    <th>{{ t.weeks_back }} veckor</th><th>Övertygelse</th><th class="num">Kurs under perioden</th></tr></thead>
+  <tbody>
+  {% for r in t.top %}
+  <tr onclick="location.href='{{ url_for('company_page', company_id=r.id) }}'">
+    <td><span class="cell-name">{{ avatar_box(r.name, 'sm') }} {{ r.name }}{% if r.ticker %} <span class="ticker">{{ r.ticker }}</span>{% endif %}
+      {% if r.is_new %}<span class="tag-new">NY</span>{% endif %}</span></td>
+    <td class="num">{{ r.recent }}</td>
+    <td class="num" title="{{ r.podcasts|join(', ') }}">{{ r.n_pods }}</td>
+    <td class="num">{{ '%.1f'|format(r.expected) }}</td>
+    <td>{{ spark(r.weeks) }}</td>
+    <td>{% if r.conviction is not none %}{{ conv(r.conviction) }}{% else %}<span class="muted small">i förbigående</span>{% endif %}</td>
+    <td class="num">{{ ret(r.move) if r.move is not none else '–' }}</td>
+  </tr>
+  {% else %}
+  <tr class="static"><td colspan="7" class="muted">Inga bolag under perioden.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+
+<div class="grid-2 even">
+  <section>
+    <div class="section-row">{{ section("Stämningen har vänt upp") }}</div>
+    <div class="panel">{{ shift_list(t.warmer, "Ingen tydlig förbättring jämfört med tidigare.") }}</div>
+  </section>
+  <section>
+    <div class="section-row">{{ section("Stämningen har vänt ned") }}</div>
+    <div class="panel">{{ shift_list(t.cooler, "Ingen tydlig försämring jämfört med tidigare.") }}</div>
+  </section>
+</div>
+
+<section>
+  <div class="section-row">{{ section("Poddarna är oense") }}</div>
+  <div class="panel">
+    <ol class="rank">
+    {% for r in t.split %}
+      <li><a href="{{ url_for('company_page', company_id=r.id) }}">{{ avatar_box(r.name) }}
+        <span class="rank-main">{{ name_cell(r) }}
+          <span class="rank-meta"><span class="ret pos">Positiva:</span> {{ r.bulls|join(', ') }} · <span class="ret neg">Negativa:</span> {{ r.bears|join(', ') }}</span></span>
+        </a></li>
+    {% else %}
+      <li class="empty">Inga bolag där poddarna tycker olika under perioden.</li>
+    {% endfor %}
+    </ol>
+  </div>
+</section>
+{% endblock %}

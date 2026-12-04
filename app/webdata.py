@@ -599,6 +599,114 @@ def trending(conn, days=7, weeks_back=8):
     return {"hot": hot, "new": new, "history_weeks": round(weeks_hist, 1), "days": days}
 
 
+def trends(conn, days=7, weeks_back=8, podcast_id=None, sort="talked"):
+    """Everything for the Trendar page: what is rising, new, most discussed, where the
+    mood is shifting and where the podcasts disagree - for the last `days`."""
+    since = _since(days)
+    base_since = _since(days + weeks_back * 7)
+    spark_since = (date.today() - timedelta(days=weeks_back * 7)).isoformat()
+    w, p = ["date(e.published_at) >= date(?)"], [min(base_since, spark_since)]
+    if podcast_id:
+        w.append("e.podcast_id = ?")
+        p.append(podcast_id)
+    rows = conn.execute(f"""
+        SELECT c.id, c.name, c.ticker, c.yahoo_symbol, m.episode_id, e.podcast_id, pd.name AS podcast,
+               date(e.published_at) AS day, COALESCE(m.importance, 2) AS importance,
+               {_conv_sql(conn)} AS conviction
+        FROM episode_company_mentions m
+        JOIN companies c ON c.id = m.company_id
+        JOIN episodes e ON e.id = m.episode_id
+        JOIN podcasts pd ON pd.id = e.podcast_id
+        WHERE {" AND ".join(w)}""", p).fetchall()
+    first_seen = {r[0]: str(r[1])[:10] for r in conn.execute(
+        "SELECT m.company_id, MIN(e.published_at) FROM episode_company_mentions m "
+        "JOIN episodes e ON e.id = m.episode_id GROUP BY m.company_id")}
+    history_days = conn.execute("SELECT julianday(?) - julianday(MIN(published_at)) FROM episodes "
+                                "WHERE status = 'done'", (since,)).fetchone()[0] or 0
+    weeks_hist = max(0.0, min(weeks_back, history_days / 7))
+    today = date.today()
+
+    co = {}
+    for r in rows:
+        d = co.setdefault(r["id"], {"id": r["id"], "name": r["name"], "ticker": r["ticker"],
+                                    "symbol": r["yahoo_symbol"], "recent_eps": set(), "pods": {},
+                                    "prior_eps": set(), "conv_now": [], "conv_before": [],
+                                    "week_eps": [set() for _ in range(weeks_back)],
+                                    "bulls": set(), "bears": set()})
+        day = r["day"]
+        age = (today - date.fromisoformat(day)).days
+        if 0 <= age < weeks_back * 7:
+            d["week_eps"][weeks_back - 1 - age // 7].add(r["episode_id"])
+        if day >= since:
+            d["recent_eps"].add(r["episode_id"])
+            d["pods"][r["podcast_id"]] = r["podcast"]
+            if r["importance"] >= 2:
+                d["conv_now"].append(r["conviction"])
+                if r["conviction"] >= 4:
+                    d["bulls"].add(r["podcast"])
+                elif r["conviction"] <= 2:
+                    d["bears"].add(r["podcast"])
+        elif day >= base_since:
+            d["prior_eps"].add(r["episode_id"])
+            if r["importance"] >= 2:
+                d["conv_before"].append(r["conviction"])
+
+    out = []
+    for d in co.values():
+        if not d["recent_eps"]:
+            continue
+        d["recent"] = len(d["recent_eps"])
+        d["prior"] = len(d["prior_eps"])
+        d["n_pods"] = len(d["pods"])
+        d["podcasts"] = sorted(d["pods"].values())
+        d["expected"] = d["prior"] / weeks_hist * (days / 7) if weeks_hist else 0
+        d["lift"] = d["recent"] - d["expected"]
+        d["first_seen"] = first_seen.get(d["id"], "")
+        d["is_new"] = d["first_seen"] >= since
+        d["conviction"] = sum(d["conv_now"]) / len(d["conv_now"]) if d["conv_now"] else None
+        d["conv_prior"] = sum(d["conv_before"]) / len(d["conv_before"]) if d["conv_before"] else None
+        d["shift"] = (d["conviction"] - d["conv_prior"]
+                      if d["conviction"] is not None and d["conv_prior"] is not None else None)
+        d["weeks"] = [len(s) for s in d["week_eps"]]
+        d["bulls"], d["bears"] = sorted(d["bulls"]), sorted(d["bears"])
+        out.append(d)
+
+    book = PriceBook(conn, {d["symbol"] for d in out})
+    for d in out:
+        sym = d["symbol"] if d["symbol"] != NO_SYMBOL else None
+        _, p0 = book.on_or_after(sym, since) if sym else (None, None)
+        _, p1 = book.latest(sym) if sym else (None, None)
+        d["move"] = (p1 / p0 - 1) if p0 and p1 else None
+
+    by = lambda key: sorted(out, key=key)
+    rated = [d for d in out if d["conviction"] is not None]
+    top_keys = {
+        "talked": lambda d: (-d["recent"], -d["n_pods"], d["name"]),
+        "conviction": lambda d: (-(d["conviction"] if d["conviction"] is not None else 0), -d["recent"]),
+        "move": lambda d: (-(d["move"] if d["move"] is not None else -9), -d["recent"]),
+    }
+    return {
+        "days": days,
+        "history_weeks": round(weeks_hist, 1),
+        "weeks_back": weeks_back,
+        "hot": [d for d in by(lambda d: (-d["lift"], -d["n_pods"])) if d["recent"] >= 2 and d["lift"] >= 1],
+        "new": [d for d in by(lambda d: (-d["recent"], -(d["conviction"] or 3))) if d["is_new"]],
+        "top": by(top_keys.get(sort, top_keys["talked"]))[:30],
+        "sort": sort if sort in top_keys else "talked",
+        # mood of the period: average 1-5 conviction over real discussions (not passing mentions)
+        "bullish": sorted([d for d in rated if d["conviction"] >= 3.5],
+                          key=lambda d: (-d["conviction"], -len(d["conv_now"])))[:12],
+        "bearish": sorted([d for d in rated if d["conviction"] <= 2.5],
+                          key=lambda d: (d["conviction"], -len(d["conv_now"])))[:12],
+        "warmer": [d for d in by(lambda d: -(d["shift"] or 0)) if (d["shift"] or 0) >= 1],
+        "cooler": [d for d in by(lambda d: d["shift"] or 0) if (d["shift"] or 0) <= -1],
+        "split": [d for d in by(lambda d: (-(len(d["bulls"]) + len(d["bears"])), d["name"]))
+                  if d["bulls"] and d["bears"]],
+        "companies": len(out),
+        "episodes": len({e for d in out for e in d["recent_eps"]}),
+    }
+
+
 # ---------------------------------------------------------------- weekly briefs
 
 def weekly_briefs(conn):

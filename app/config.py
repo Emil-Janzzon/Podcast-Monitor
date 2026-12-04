@@ -37,7 +37,9 @@ DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY", "")
 DEEPSEEK_BASE_URL = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
 # "deepseek-flash" = DeepSeek-V4.1-Flash, the current cheap model.
 DEEPSEEK_MODEL = os.getenv("DEEPSEEK_MODEL", "deepseek-flash")
-DEEPSEEK_MAX_TOKENS = int(os.getenv("DEEPSEEK_MAX_TOKENS", "8000"))
+# a cap, not a cost: you pay only for tokens actually written. Doubled on cut-off answers.
+DEEPSEEK_MAX_TOKENS = int(os.getenv("DEEPSEEK_MAX_TOKENS", "16000"))
+DEEPSEEK_MAX_TOKENS_CEILING = int(os.getenv("DEEPSEEK_MAX_TOKENS_CEILING", "64000"))
 # Thinking mode is on by default at DeepSeek and burns extra output tokens.
 # Summarising does not need it, so it is off unless you set this to true.
 DEEPSEEK_THINKING = os.getenv("DEEPSEEK_THINKING", "false").lower() == "true"

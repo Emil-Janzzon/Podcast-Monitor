@@ -291,3 +291,15 @@ body.has-player .playerbar { transform: none; }
 .playerbar button { flex: none; padding: 4px 10px; }
 
 .warnmark { color: var(--mix); cursor: help; }
+
+/* trends page */
+.grid-2.even { grid-template-columns: 1fr 1fr; }
+.spark { display: inline-flex; align-items: flex-end; gap: 2px; height: 22px; width: 64px; margin-right: 10px; flex: none; }
+.spark i { flex: 1; background: #4a4338; border-radius: 1px; min-height: 2px; }
+.spark i.last { background: var(--accent); }
+.mood-num { font: 500 14px var(--mono); color: var(--muted); margin-left: auto; margin-right: 6px; }
+.shift { font: 600 15px var(--mono); margin-left: auto; }
+.shift.pos { color: var(--pos); } .shift.neg { color: var(--neg); }
+.tag-new { font: 500 10.5px var(--mono); letter-spacing: .08em; color: var(--accent); border: 1px solid currentColor;
+  border-radius: 4px; padding: 1px 5px; margin-left: 6px; }
+@media (max-width: 900px) { .grid-2.even { grid-template-columns: 1fr; } }
