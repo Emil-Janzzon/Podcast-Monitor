@@ -1,16 +1,16 @@
 # Podcast Monitor
 
 **Turns hours of Swedish finance podcasts into a searchable, structured view of what
-was said about which stocks – and checks afterwards whether it was worth listening to.**
+was said about which stocks and checks afterwards whether it was worth listening to.**
 
-Every week, ten Swedish stock podcasts publish 10+ hours of discussion. Podcast Monitor
+Every week, Swedish stock podcasts publish hours of discussion. Podcast Monitor
 downloads new episodes, transcribes them locally on the GPU, has an LLM extract every
 company discussed (with conviction, bull/bear arguments and the exact timestamp) and
-presents it all in a local web app – with trends, weekly briefs and a track record of
-how the stocks actually performed afterwards.
+presents it all in a local web app with trends, weekly briefs and a track record of
+how the stocks actually performed afterwards. Add the podcasts you want to follow
+yourself: see [Choosing podcasts](#choosing-podcasts).
 
 > The web interface is in Swedish, since the podcasts are. Code and docs are in English.
-> You choose the podcasts yourself – see [Choosing podcasts](#choosing-podcasts).
 
 ## Features
 
