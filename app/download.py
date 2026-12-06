@@ -19,34 +19,48 @@ def _extension(url):
     return ext if ext in (".mp3", ".m4a", ".aac", ".ogg", ".wav", ".opus") else ".mp3"
 
 
-def apply_cutoff(db, days=None):
-    """Mark episodes older than `days` (default BACKFILL_DAYS) as skipped (and un-skip if the window grew)."""
+def apply_cutoff(db, days=None, podcast_ids=None, quiet=False):
+    """Mark episodes older than `days` (default BACKFILL_DAYS) as skipped (and un-skip if the
+    window grew). With `podcast_ids`, only those podcasts' episodes are touched."""
     days = BACKFILL_DAYS if days is None else days
+
+    def scope(q):
+        return q.filter(Episode.podcast_id.in_(podcast_ids)) if podcast_ids else q
+
     if days <= 0:
-        db.query(Episode).filter(Episode.status == "skipped").update({Episode.status: "discovered"})
+        scope(db.query(Episode).filter(Episode.status == "skipped")) \
+            .update({Episode.status: "discovered"}, synchronize_session=False)
         db.commit()
         return
     cutoff = datetime.utcnow() - timedelta(days=days)
-    n_skip = (db.query(Episode)
-              .filter(Episode.status == "discovered", Episode.published_at < cutoff)
+    n_skip = (scope(db.query(Episode).filter(Episode.status == "discovered", Episode.published_at < cutoff))
               .update({Episode.status: "skipped"}, synchronize_session=False))
-    db.query(Episode).filter(Episode.status == "skipped", Episode.published_at >= cutoff) \
+    scope(db.query(Episode).filter(Episode.status == "skipped", Episode.published_at >= cutoff)) \
         .update({Episode.status: "discovered"}, synchronize_session=False)
     db.commit()
-    if n_skip:
+    if n_skip and not podcast_ids and not quiet:
         print(f"[download] skipped {n_skip} episodes older than {days} days "
               f"(set BACKFILL_DAYS in .env or use --days to change)")
 
 
-def download_pending(limit=None, days=None):
+def download_pending(limit=None, days=None, podcast_ids=None):
+    """Download the newest queued episodes. `days`/`podcast_ids`: look back further for
+    just these podcasts, e.g. all of one podcast's episodes (days=0)."""
     init_db()
     os.makedirs(AUDIO_DIR, exist_ok=True)
     db = SessionLocal()
     try:
-        apply_cutoff(db, days)
+        if podcast_ids:
+            apply_cutoff(db, None, quiet=True)      # everyone else keeps the normal window
+        apply_cutoff(db, days, podcast_ids)
         q = (db.query(Episode)
              .filter(Episode.status == "discovered")
              .order_by(Episode.published_at.desc()))
+        if podcast_ids:
+            q = q.filter(Episode.podcast_id.in_(podcast_ids))
+        queued = q.count()
+        if queued:
+            print(f"[download] {queued} episode(s) waiting{f', downloading {min(limit, queued)} now' if limit else ''}")
         if limit:
             q = q.limit(limit)
         episodes = q.all()

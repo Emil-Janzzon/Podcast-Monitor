@@ -148,9 +148,18 @@ python -m app.backfill                  # process a batch of 10 episodes; repeat
 python -m app.backfill --batch-size 100 # a bigger batch: start it and leave it
 python -m app.backfill --days 60        # one-off: look back 60 days this run
 python -m app.backfill --now            # don't wait for DeepSeek's off-peak hours
+python -m app.backfill --podcast "Market Makers" --days 182 --dry-run   # how many episodes would that be?
+python -m app.backfill --podcast "Market Makers" --days 182 --batch-size 100   # 6 months of one podcast
+python -m app.backfill --podcast "Kort o Lang" --days 0 --batch-size 100      # its whole back catalogue
 python -m app.poll_once                 # pick up whatever is new (for a scheduler)
 python -m app.web                       # web app on http://127.0.0.1:8050
 ```
+
+`--podcast` takes part of a podcast's name or its id and can be repeated. With `--days`,
+only the chosen podcasts look further back; everything else keeps `BACKFILL_DAYS`.
+`--dry-run` shows how many episodes a run would process, per podcast, with a rough
+estimate of GPU time and analysis cost. How far back you can go depends on the
+podcast's RSS feed: some list every episode since the start, others only the latest.
 
 On Windows, `start_gui.bat` starts the web app. To run automatically, schedule
 `python -m app.poll_once` (e.g. Windows Task Scheduler at 06:30, 12:30 and 18:00).

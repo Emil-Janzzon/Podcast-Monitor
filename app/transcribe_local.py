@@ -228,7 +228,7 @@ def transcribe_file(path, show_progress=True):
     }
 
 
-def transcribe_pending(limit=None, episode_ids=None):
+def transcribe_pending(limit=None, episode_ids=None, podcast_ids=None):
     init_db()
     os.makedirs(TRANSCRIPT_DIR, exist_ok=True)
     db = SessionLocal()
@@ -238,6 +238,8 @@ def transcribe_pending(limit=None, episode_ids=None):
             q = q.filter(Episode.id.in_(episode_ids))
         else:
             q = q.filter(Episode.status == "downloaded").order_by(Episode.published_at.desc())
+            if podcast_ids:
+                q = q.filter(Episode.podcast_id.in_(podcast_ids))
         if limit:
             q = q.limit(limit)
         episodes = q.all()

@@ -453,7 +453,7 @@ def extract_episode(db, ep):
     return len(seen), usage
 
 
-def extract_pending(limit=None, episode_ids=None, force_now=False):
+def extract_pending(limit=None, episode_ids=None, force_now=False, podcast_ids=None):
     init_db()
     if EXTRACT_OFFPEAK_ONLY and is_peak() and not force_now:
         print("[extract] DeepSeek peak hours (01-04/06-10 UTC weekdays, double price) – "
@@ -467,6 +467,8 @@ def extract_pending(limit=None, episode_ids=None, force_now=False):
             q = q.filter(Episode.id.in_(episode_ids))
         else:
             q = q.filter(Episode.status == "transcribed").order_by(Episode.published_at.desc())
+            if podcast_ids:
+                q = q.filter(Episode.podcast_id.in_(podcast_ids))
         if limit:
             q = q.limit(limit)
         ids = [e.id for e in q.all()]
