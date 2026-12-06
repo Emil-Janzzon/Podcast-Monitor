@@ -147,13 +147,14 @@ doesn't rename a podcast that is already in the database.
 ## Usage
 
 ```bash
-python -m app.backfill                  # process a batch of 10 episodes; repeat until the queue is empty
-python -m app.backfill --batch-size 100 # a bigger batch: start it and leave it
+python -m app.backfill                  # process one batch of 10 episodes
+python -m app.backfill --all            # batch after batch until the queue is empty: start it and leave it
+python -m app.backfill --batch-size 100 # a bigger batch
 python -m app.backfill --days 60        # one-off: look back 60 days this run
 python -m app.backfill --now            # don't wait for DeepSeek's off-peak hours
 python -m app.backfill --podcast "Market Makers" --days 182 --dry-run   # how many episodes would that be?
-python -m app.backfill --podcast "Market Makers" --days 182 --batch-size 100   # 6 months of one podcast
-python -m app.backfill --podcast "Kort o Lang" --days 0 --batch-size 100      # its whole back catalogue
+python -m app.backfill --podcast "Market Makers" --days 182 --all   # 6 months of one podcast
+python -m app.backfill --podcast "Kort o Lang" --days 0 --all     # its whole back catalogue
 python -m app.poll_once                 # pick up whatever is new (for a scheduler)
 python -m app.web                       # web app on http://127.0.0.1:8050
 ```
@@ -163,6 +164,11 @@ only the chosen podcasts look further back; everything else keeps `BACKFILL_DAYS
 `--dry-run` shows how many episodes a run would process, per podcast, with a rough
 estimate of GPU time and analysis cost. How far back you can go depends on the
 podcast's RSS feed: some list every episode since the start, others only the latest.
+
+Without `--all`, a run stops after one batch (`--batch-size`, default 10) and tells you how
+many episodes are left. With `--all` it keeps going until everything is done. If DeepSeek
+is in its peak hours it still downloads and transcribes everything, then stops and leaves
+the analysis for later (add `--now` to analyse anyway, at double the price).
 
 On Windows, `start_gui.bat` starts the web app. To run automatically, schedule
 `python -m app.poll_once` (e.g. Windows Task Scheduler at 06:30, 12:30 and 18:00).
