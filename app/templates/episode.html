@@ -85,5 +85,17 @@ function filterT(q){ q=q.toLowerCase(); document.querySelectorAll('#tlines p').f
 {% block player %}
 {% if audio %}
 <div class="playerbar"><div class="wrap"><span class="muted">{{ e.title }}</span><audio id="player" controls preload="none" src="{{ audio }}"></audio></div></div>
+<script>
+// a link like /avsnitt/12#t=754 (from a company's timeline) opens the player at that point
+(function () {
+  const m = location.hash.match(/^#t=(\d+)$/);
+  const player = document.getElementById('player');
+  if (!m || !player) return;
+  document.body.classList.add('has-player');
+  player.preload = 'metadata';
+  player.addEventListener('loadedmetadata', () => { player.currentTime = parseInt(m[1], 10); }, { once: true });
+  player.load();
+})();
+</script>
 {% endif %}
 {% endblock %}

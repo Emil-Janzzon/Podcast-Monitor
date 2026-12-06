@@ -296,7 +296,7 @@ def company(conn, company_id, days=None):
     for r in rows:
         m = _mention_dict(r)
         m.update(episode_id=r["ep_id"], episode_title=r["title"], podcast=r["podcast"],
-                 date_label=sv_date(r["published_at"]))
+                 date_label=sv_date(r["published_at"]), date=to_date(r["published_at"]))
         mentions.append(m)
     pos = sum(m["sentiment"] == "positive" for m in mentions)
     neg = sum(m["sentiment"] == "negative" for m in mentions)
@@ -305,6 +305,86 @@ def company(conn, company_id, days=None):
     return {"company": c, "mentions": mentions, "pos": pos, "neg": neg, "neu": neu,
             "sentiment": overall_sentiment(pos, neg, neu),
             "podcasts": sorted({m["podcast"] for m in mentions})}
+
+
+def opinion_history(conn, company, mentions):
+    """How each podcast's view of one company has changed: points over time per podcast
+    (conviction 1-5), first vs latest view, and the share price over the same period.
+    `mentions` as returned by company() (newest first)."""
+    if len(mentions) < 2:
+        return None
+    by_pod = {}
+    for m in sorted(mentions, key=lambda m: m["date"]):
+        by_pod.setdefault(m["podcast"], []).append(m)
+    days = [m["date"] for m in mentions if m["date"]]
+    start, end = min(days), max(max(days), date.today())
+    span = max((end - start).days, 1)
+    pad = max(span * 0.03, 2)
+    x0, x1 = start - timedelta(days=pad), end + timedelta(days=pad)
+    total = (x1 - x0).days
+
+    def x(d):                       # 0..1 along the shared time axis
+        return (d - x0).days / total
+
+    rows = []
+    for pod, ms in by_pod.items():
+        real = [m for m in ms if m["importance"] >= 2] or ms
+        first, last = real[0], real[-1]
+        timeline, prev = [], None
+        for m in ms:
+            changed = None
+            if m["importance"] >= 2:
+                if prev is not None and m["conviction"] != prev:
+                    changed = m["conviction"] - prev
+                prev = m["conviction"]
+            timeline.append({"date": m["date_label"], "conv": m["conviction"], "passing": m["importance"] < 2,
+                             "action": ACTION_LABEL.get(m["action"]), "action_key": m["action"],
+                             "who": m["who"], "points": m["points"][:3], "bull": m["bull"][:2],
+                             "bear": m["bear"][:2], "quote": m["quote"], "episode_id": m["episode_id"],
+                             "seconds": m["seconds"], "changed": changed})
+        rows.append({
+            "podcast": pod, "timeline": timeline,
+            "points": [{"x": x(m["date"]), "conv": m["conviction"], "passing": m["importance"] < 2,
+                        "date": m["date_label"], "episode_id": m["episode_id"], "title": m["episode_title"],
+                        "label": CONV_LABEL.get(m["conviction"]), "action": ACTION_LABEL.get(m["action"]),
+                        "point": (m["points"] or [""])[0]} for m in ms],
+            "line": [(x(m["date"]), m["conviction"]) for m in real],
+            "first": first, "last": last, "n": len(real),
+            "change": last["conviction"] - first["conviction"] if len(real) > 1 else None,
+        })
+    rows.sort(key=lambda r: r["last"]["date"], reverse=True)
+
+    # month ticks on the shared axis
+    ticks, d = [], date(x0.year, x0.month, 1)
+    step = 1 if total <= 200 else 3 if total <= 800 else 12
+    while d <= x1:
+        if d >= x0:
+            ticks.append({"x": x(d), "label": MONTHS[d.month - 1] + (f" {d.year}" if d.month == 1 or not ticks else "")})
+        m = d.month - 1 + step
+        d = date(d.year + m // 12, m % 12 + 1, 1)
+
+    price = None
+    sym = company.get("yahoo_symbol")
+    if sym and sym != NO_SYMBOL and _has_prices(conn):
+        pts = [(to_date(day), close) for day, close in conn.execute(
+            "SELECT day, close FROM prices WHERE symbol = ? AND day >= ? AND day <= ? ORDER BY day",
+            (sym, x0.isoformat(), x1.isoformat()))]
+        pts = [(d, c) for d, c in pts if d and c]
+        if len(pts) >= 2:
+            lo, hi = min(c for _, c in pts), max(c for _, c in pts)
+            price = {"symbol": sym, "lo": lo, "hi": hi, "first": pts[0], "last": pts[-1],
+                     "first_label": sv_date(pts[0][0]), "last_label": sv_date(pts[-1][0]),
+                     "change": pts[-1][1] / pts[0][1] - 1,
+                     "line": [(x(d), (c - lo) / (hi - lo) if hi > lo else 0.5) for d, c in pts]}
+
+    all_real = [m for m in mentions if m["importance"] >= 2] or mentions
+    recent_cut = date.today() - timedelta(days=30)
+    recent = [m["conviction"] for m in all_real if m["date"] >= recent_cut]
+    before = [m["conviction"] for m in all_real if m["date"] < recent_cut]
+    return {"rows": rows, "ticks": ticks, "price": price,
+            "recent": sum(recent) / len(recent) if recent else None,
+            "before": sum(before) / len(before) if before else None,
+            "n_recent": len(recent), "n_before": len(before)}
 
 
 def search(conn, query, podcast_id=None, days=None, max_episodes=40, max_hits=6):

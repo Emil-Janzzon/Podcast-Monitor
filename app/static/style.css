@@ -313,3 +313,45 @@ body.has-player .playerbar { transform: none; }
 .sym-actions { margin-left: auto; display: inline-flex; gap: 6px; }
 button.ghost { background: transparent; border: 1px solid var(--line); color: var(--muted); }
 button.ghost:hover { color: var(--text); }
+
+/* company: how the view has changed */
+.history { margin-top: 28px; }
+.hist-panel { position: relative; padding: 14px 16px 6px; margin-bottom: 14px; }
+.hist-svg { width: 100%; height: auto; display: block; overflow: visible; }
+.hist-name { fill: var(--text-2); font: 500 13px var(--sans); }
+.hist-tick { fill: var(--muted); font: 11px var(--mono); }
+.hist-strong { fill: var(--text-2); }
+.hist-grid { stroke: var(--line-2); stroke-width: 1; }
+.hist-mid { stroke: var(--line-2); stroke-width: 1; stroke-dasharray: 4 4; }
+.hist-vgrid { stroke: var(--line); stroke-width: 1; }
+.hist-sep { stroke: var(--line); stroke-width: 1; }
+.hist-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; opacity: .75; }
+.hist-price { fill: none; stroke: var(--text-2); stroke-width: 2; stroke-linejoin: round; }
+.hist-dot { fill: var(--accent); stroke: var(--panel); stroke-width: 2; }
+.hist-dot-passing { fill: var(--panel); stroke: var(--accent); stroke-width: 2; }
+.hist-hit { fill: transparent; }
+.hist-pt { cursor: pointer; outline: none; }
+.hist-pt.on .hist-dot, .hist-pt.on .hist-dot-passing { stroke: var(--text); }
+.hist-tip { position: absolute; z-index: 5; max-width: 320px; pointer-events: none; background: var(--panel-2);
+  border: 1px solid var(--line-2); border-radius: 10px; padding: 9px 12px; font-size: 13px; box-shadow: 0 8px 24px rgba(0,0,0,.35); }
+.hist-tip .tip-head { color: var(--muted); font: 11.5px var(--mono); }
+.hist-tip .tip-conv { color: var(--text); font-weight: 600; margin: 2px 0 4px; }
+.hist-tip .tip-point { color: var(--text-2); }
+.hist-legend { margin: 6px 0 4px; }
+.hist-key { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); vertical-align: -1px; margin: 0 4px 0 2px; }
+.hist-key.passing { background: transparent; border: 2px solid var(--accent); width: 9px; height: 9px; margin-left: 10px; }
+.said { margin-top: 10px; padding: 0; }
+.said summary { cursor: pointer; padding: 13px 18px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.said-path { margin-left: auto; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.said-path .conv-bars { transform: scale(.85); }
+.said-list { list-style: none; margin: 0; padding: 0 18px 8px; border-top: 1px solid var(--line); }
+.said-list > li { padding: 12px 0 12px 16px; border-left: 2px solid var(--line-2); margin-left: 4px; position: relative; }
+.said-list > li::before { content: ""; position: absolute; left: -6px; top: 18px; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
+.said-list > li.passing::before { background: var(--panel); border: 2px solid var(--accent); width: 6px; height: 6px; }
+.said-list > li.passing { opacity: .8; }
+.said-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.said-change { font: 500 12px var(--mono); }
+.said-points { margin: 6px 0 0; padding-left: 18px; color: var(--text-2); }
+.said-points li { margin: 2px 0; }
+.said-cases { margin-top: 6px; font-size: 13.5px; color: var(--text-2); display: grid; gap: 3px; }
+.said-quote { margin: 8px 0 0; padding-left: 12px; border-left: 2px solid var(--accent); color: var(--text-2); font-family: var(--serif); font-style: italic; }

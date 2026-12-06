@@ -26,6 +26,8 @@
 </div>
 {% if d.podcasts %}<p class="muted">Nämnt i: {{ d.podcasts|join(' · ') }}</p>{% endif %}
 
+{% if hist %}{% include "_opinion_history.html" %}{% endif %}
+
 {% if playlist %}
 <section>
   {{ section("Lyssna på alla diskussioner") }}

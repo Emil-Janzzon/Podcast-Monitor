@@ -29,6 +29,9 @@ yourself: see [Choosing podcasts](#choosing-podcasts).
   the market, were the negative calls right? Medians, so one crash doesn't decide it.
 - **Weekly brief** – one LLM-written summary of the week across all podcasts: themes,
   most discussed companies, disagreements, trades the hosts made, new ideas, events.
+- **How the view on a company has changed** – per podcast, conviction over time on a
+  shared time axis with the share price below, and a timeline of what was actually said
+  each time (arguments for and against, quotes) with "more positive/negative than last time".
 - **Listen to everything about one company** – a playlist that plays each discussion
   of a stock across all episodes back to back.
 - **Full-text search** in all transcripts with clickable timestamps.

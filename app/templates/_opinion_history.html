@@ -1,0 +1,159 @@
+{# How each podcast's view of a company has changed: one small chart per podcast on a
+   shared time axis (conviction 1-5), the share price in its own row below (never a
+   second y-axis), and a table with each podcast's first and latest view. #}
+{% set W, LX, PX0, PX1 = 1000, 12, 190, 984 %}
+{% set PW = PX1 - PX0 %}
+{% set RH, PAD = 64, 9 %}
+{% set PH = 96 %}
+{% set n = hist.rows|length %}
+{% set price_top = n * RH + 14 %}
+{% set axis_y = price_top + (PH + 10 if hist.price else 0) + 6 %}
+{% set H = axis_y + 22 %}
+
+<section class="history">
+  <div class="section-row">{{ section("Hur har synen förändrats?") }}
+    {% if hist.recent is not none and hist.before is not none %}
+    <span class="muted small">Snitt senaste 30 dagarna <b class="mono">{{ '%.1f'|format(hist.recent) }}</b> ({{ hist.n_recent }})
+      · tidigare <b class="mono">{{ '%.1f'|format(hist.before) }}</b> ({{ hist.n_before }})</span>
+    {% endif %}
+  </div>
+  <div class="panel hist-panel">
+    <svg viewBox="0 0 {{ W }} {{ H }}" class="hist-svg" role="img"
+         aria-label="Övertygelse 1 till 5 över tid, en rad per podd{{ ', och aktiekursen' if hist.price }}. Samma data finns i tabellen nedan.">
+      {% for r in hist.rows %}
+        {% set top = loop.index0 * RH %}
+        {# podcast name (text ink, never the series color) #}
+        <text x="{{ LX }}" y="{{ top + RH / 2 + 4 }}" class="hist-name">{{ r.podcast[:24] }}</text>
+        {# recessive frame: 5 / 3 / 1, neutral line dashed #}
+        {% for lvl in [5, 3, 1] %}
+          {% set yy = top + PAD + (5 - lvl) / 4 * (RH - 2 * PAD) %}
+          <line x1="{{ PX0 }}" x2="{{ PX1 }}" y1="{{ yy }}" y2="{{ yy }}" class="{{ 'hist-mid' if lvl == 3 else 'hist-grid' }}"/>
+        {% endfor %}
+        {% if loop.first %}
+        <text x="{{ PX0 - 8 }}" y="{{ top + PAD + 4 }}" class="hist-tick" text-anchor="end">5</text>
+        <text x="{{ PX0 - 8 }}" y="{{ top + RH - PAD + 4 }}" class="hist-tick" text-anchor="end">1</text>
+        {% endif %}
+        {% if r.line|length > 1 %}
+        <polyline class="hist-line" points="{% for px, c in r.line %}{{ PX0 + px * PW }},{{ top + PAD + (5 - c) / 4 * (RH - 2 * PAD) }} {% endfor %}"/>
+        {% endif %}
+        {% for p in r.points %}
+          {% set cx = PX0 + p.x * PW %}
+          {% set cy = top + PAD + (5 - p.conv) / 4 * (RH - 2 * PAD) %}
+          <g class="hist-pt" tabindex="0"
+             data-tip="{{ r.podcast }} · {{ p.date }}|{{ p.conv }}/5 {{ p.label }}{% if p.action %} · {{ p.action }}{% endif %}{% if p.passing %} · i förbigående{% endif %}|{{ p.point }}"
+             data-href="{{ url_for('episode_page', episode_id=p.episode_id) }}">
+            <circle cx="{{ cx }}" cy="{{ cy }}" r="13" class="hist-hit"/>
+            <circle cx="{{ cx }}" cy="{{ cy }}" r="{{ 4.5 if p.passing else 5.5 }}" class="{{ 'hist-dot-passing' if p.passing else 'hist-dot' }}"/>
+          </g>
+        {% endfor %}
+        {% if not loop.last %}<line x1="{{ LX }}" x2="{{ PX1 }}" y1="{{ top + RH }}" y2="{{ top + RH }}" class="hist-sep"/>{% endif %}
+      {% endfor %}
+
+      {% if hist.price %}
+        {% set pr = hist.price %}
+        <line x1="{{ LX }}" x2="{{ PX1 }}" y1="{{ price_top - 7 }}" y2="{{ price_top - 7 }}" class="hist-sep"/>
+        <text x="{{ LX }}" y="{{ price_top + PH / 2 }}" class="hist-name">Aktiekurs</text>
+        <text x="{{ LX }}" y="{{ price_top + PH / 2 + 17 }}" class="hist-tick">{{ pr.symbol }}</text>
+        <text x="{{ PX0 - 8 }}" y="{{ price_top + 10 }}" class="hist-tick" text-anchor="end">{{ '%.4g'|format(pr.hi) }}</text>
+        <text x="{{ PX0 - 8 }}" y="{{ price_top + PH }}" class="hist-tick" text-anchor="end">{{ '%.4g'|format(pr.lo) }}</text>
+        <line x1="{{ PX0 }}" x2="{{ PX1 }}" y1="{{ price_top + 6 }}" y2="{{ price_top + 6 }}" class="hist-grid"/>
+        <line x1="{{ PX0 }}" x2="{{ PX1 }}" y1="{{ price_top + PH - 4 }}" y2="{{ price_top + PH - 4 }}" class="hist-grid"/>
+        <polyline class="hist-price" points="{% for px, v in pr.line %}{{ PX0 + px * PW }},{{ price_top + 6 + (1 - v) * (PH - 10) }} {% endfor %}"/>
+        {% set lx, lv = pr.line[-1] %}
+        <text x="{{ PX0 + lx * PW - 4 }}" y="{{ price_top + 6 + (1 - lv) * (PH - 10) - 8 }}" class="hist-tick hist-strong" text-anchor="end">{{ '%+.0f'|format(pr.change * 100) }} %</text>
+      {% endif %}
+
+      {# shared time axis #}
+      {% for t in hist.ticks %}
+        <line x1="{{ PX0 + t.x * PW }}" x2="{{ PX0 + t.x * PW }}" y1="0" y2="{{ axis_y - 8 }}" class="hist-vgrid"/>
+        <text x="{{ PX0 + t.x * PW }}" y="{{ axis_y + 8 }}" class="hist-tick" text-anchor="middle">{{ t.label }}</text>
+      {% endfor %}
+    </svg>
+    <div class="hist-tip" hidden></div>
+    <p class="muted small hist-legend"><span class="hist-key"></span> diskussion
+      <span class="hist-key passing"></span> nämnt i förbigående · höjden = övertygelse 1–5 (streckad linje = neutral).
+      Klicka på en punkt för avsnittet.</p>
+  </div>
+
+  <div class="panel">
+  <table class="ctable">
+    <thead><tr><th>Podd</th><th>Först</th><th>Senast</th><th class="num">Förändring</th><th class="num">Diskussioner</th><th>Senaste argument</th></tr></thead>
+    <tbody>
+    {% for r in hist.rows %}
+    <tr onclick="location.href='{{ url_for('episode_page', episode_id=r.last.episode_id) }}'">
+      <td>{{ r.podcast }}</td>
+      <td>{{ conv(r.first.conviction, label=False) }} <span class="muted small">{{ r.first.date_label }}</span></td>
+      <td>{{ conv(r.last.conviction) }} <span class="muted small">{{ r.last.date_label }}</span></td>
+      <td class="num">{% if r.change is none %}<span class="muted">–</span>{% elif r.change > 0 %}<span class="pos">▲ +{{ r.change }}</span>{% elif r.change < 0 %}<span class="neg">▼ {{ r.change }}</span>{% else %}<span class="muted">oförändrad</span>{% endif %}</td>
+      <td class="num">{{ r.n }}</td>
+      <td class="muted small">{{ (r.last.points or [''])[0] }}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+
+  <div class="section-row">{{ section("Vad har sagts, podd för podd") }}</div>
+  {% for r in hist.rows %}
+  <details class="said panel" {{ 'open' if loop.first }}>
+    <summary><b>{{ r.podcast }}</b>
+      <span class="muted small">{{ r.timeline|length }} {{ 'gång' if r.timeline|length == 1 else 'gånger' }} ·
+        {{ r.timeline[0].date }}{% if r.timeline|length > 1 %} – {{ r.timeline[-1].date }}{% endif %}</span>
+      <span class="said-path">{% for t in r.timeline if not t.passing %}{{ conv(t.conv, label=False) }}{% if not loop.last %}<span class="muted">→</span>{% endif %}{% endfor %}</span>
+    </summary>
+    <ol class="said-list">
+      {% for t in r.timeline|reverse %}
+      <li class="{{ 'passing' if t.passing }}">
+        <div class="said-head">
+          <a href="{{ url_for('episode_page', episode_id=t.episode_id) }}{% if t.seconds %}#t={{ t.seconds }}{% endif %}" class="mono">{{ t.date }}</a>
+          {{ conv(t.conv) }}
+          {% if t.action %}<span class="act act-{{ t.action_key }}">{{ t.action|upper }}</span>{% endif %}
+          {% if t.who %}<span class="muted small">· {{ t.who }}</span>{% endif %}
+          {% if t.passing %}<span class="muted small">· i förbigående</span>{% endif %}
+          {% if t.changed %}<span class="said-change {{ 'pos' if t.changed > 0 else 'neg' }}">{{ '▲ mer positiv' if t.changed > 0 else '▼ mer negativ' }} än förra gången</span>{% endif %}
+        </div>
+        {% if t.points %}<ul class="said-points">{% for pt in t.points %}<li>{{ pt }}</li>{% endfor %}</ul>{% endif %}
+        {% if t.bull or t.bear %}
+        <div class="said-cases">
+          {% if t.bull %}<div><span class="pos small mono">FÖR</span> {{ t.bull|join(' · ') }}</div>{% endif %}
+          {% if t.bear %}<div><span class="neg small mono">EMOT</span> {{ t.bear|join(' · ') }}</div>{% endif %}
+        </div>
+        {% endif %}
+        {% if t.quote %}<blockquote class="said-quote">”{{ t.quote }}”</blockquote>{% endif %}
+      </li>
+      {% endfor %}
+    </ol>
+  </details>
+  {% endfor %}
+</section>
+
+<script>
+(function () {
+  const panel = document.querySelector('.hist-panel');
+  if (!panel) return;
+  const tip = panel.querySelector('.hist-tip');
+  function show(g) {
+    const [head, conv, point] = g.dataset.tip.split('|');
+    tip.innerHTML = '';
+    [[head, 'tip-head'], [conv, 'tip-conv'], [point, 'tip-point']].forEach(([t, c]) => {
+      if (!t) return; const d = document.createElement('div'); d.className = c; d.textContent = t; tip.appendChild(d);
+    });
+    tip.hidden = false;
+    const pr = panel.getBoundingClientRect(), r = g.getBoundingClientRect();
+    let left = r.left - pr.left + r.width / 2 + 14;
+    if (left + tip.offsetWidth > pr.width - 8) left = r.left - pr.left - tip.offsetWidth - 14;
+    tip.style.left = Math.max(8, left) + 'px';
+    tip.style.top = Math.max(8, r.top - pr.top - 10) + 'px';
+    g.classList.add('on');
+  }
+  function hide(g) { tip.hidden = true; g.classList.remove('on'); }
+  panel.querySelectorAll('.hist-pt').forEach(g => {
+    g.addEventListener('mouseenter', () => show(g));
+    g.addEventListener('focus', () => show(g));
+    g.addEventListener('mouseleave', () => hide(g));
+    g.addEventListener('blur', () => hide(g));
+    g.addEventListener('click', () => location.href = g.dataset.href);
+    g.addEventListener('keydown', e => { if (e.key === 'Enter') location.href = g.dataset.href; });
+  });
+})();
+</script>

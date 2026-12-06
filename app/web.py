@@ -150,7 +150,8 @@ def company_page(company_id):
     returns = {c["episode_id"]: c for c in wd.calls(db(), company_id=company_id, min_importance=0)}
     plist = wd.playlist(db(), company_id, str(ROOT), lambda eid: url_for("audio", episode_id=eid))
     return render_template("company.html", d=data, c=data["company"], returns=returns,
-                           price=wd.company_price(db(), data["company"]), playlist=plist)
+                           price=wd.company_price(db(), data["company"]), playlist=plist,
+                           hist=wd.opinion_history(db(), data["company"], data["mentions"]))
 
 
 @app.route("/bolag/dubletter", methods=["GET", "POST"])
