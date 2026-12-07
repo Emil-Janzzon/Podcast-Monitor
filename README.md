@@ -192,6 +192,8 @@ On Windows, `start_gui.bat` starts the web app. To run automatically, schedule
 
 ```bash
 python -m app.manage status              # counts per status + latest errors
+python -m app.manage check               # scan every episode: audio there, transcript covers the
+                                         # whole episode, analysis saved; prints the commands to fix it
 python -m app.manage retry-errors        # re-queue failed episodes
 python -m app.manage redo-extraction     # re-run the LLM on everything (after a prompt change)
 python -m app.extract --episode 12 --now # redo one episode
