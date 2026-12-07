@@ -400,15 +400,29 @@ def update_prices(recheck=False, verbose=True, only=None):
             for sym in {benchmark_for(s) for s in need}:
                 need[sym] = min(need.get(sym, earliest), earliest)
 
+        # work out each symbol's start here, fetch from Yahoo a few at a time, store here
+        # (the database stays on this thread)
+        spans = dict(db.query(Price.symbol, func.min(Price.day)).group_by(Price.symbol).all())
+        lasts = dict(db.query(Price.symbol, func.max(Price.day)).group_by(Price.symbol).all())
+        jobs = []
         for sym, start in sorted(need.items()):
-            last = db.query(func.max(Price.day)).filter(Price.symbol == sym).scalar()
-            first = db.query(func.min(Price.day)).filter(Price.symbol == sym).scalar()
+            first, last = spans.get(sym), lasts.get(sym)
             if last and first and first <= start.isoformat():
                 start = date.fromisoformat(last) - timedelta(days=5)   # just top up
-            _, rows = fetch_chart(sym, start)
-            _store(db, sym, rows)
-            db.commit()
-            time.sleep(0.2)
+            jobs.append((sym, start))
+
+        def fetch(job):
+            sym, start = job
+            time.sleep(0.1)
+            return sym, fetch_chart(sym, start)[1]
+
+        from concurrent.futures import ThreadPoolExecutor
+        from tqdm import tqdm
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            for sym, rows in tqdm(pool.map(fetch, jobs), total=len(jobs), desc="Share prices",
+                                  disable=not verbose or not jobs):
+                _store(db, sym, rows)
+                db.commit()
         if verbose:
             print(f"[prices] {found} new symbol(s), prices updated for {len(need)} symbol(s)")
     finally:
