@@ -17,7 +17,7 @@ import httpx
 from sqlalchemy import func
 
 from .companies import base_ticker, norm_name, _fold
-from .db import SessionLocal, init_db, Company, EpisodeCompanyMention, Episode, Price
+from .db import SessionLocal, init_db, Company, EpisodeCompanyMention, Episode, Price, utcnow
 
 CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{}"
 HEADERS = {"User-Agent": "Mozilla/5.0"}
@@ -355,7 +355,7 @@ def update_prices(recheck=False, verbose=True, only=None):
         firsts = dict(db.query(EpisodeCompanyMention.company_id, func.min(Episode.published_at))
                       .join(Episode, Episode.id == EpisodeCompanyMention.episode_id)
                       .group_by(EpisodeCompanyMention.company_id).all())
-        now = datetime.utcnow()
+        now = utcnow()
         found = suggested = 0
         index = None
         if not only:
@@ -447,7 +447,7 @@ def apply_symbol(db, c, symbol, name=None):
         return f"{old} merged into #{owner.id} {owner.name} ({symbol}, Yahoo: {yname})"
     c.yahoo_symbol = symbol
     c.listed = True
-    c.price_checked_at = datetime.utcnow()
+    c.price_checked_at = utcnow()
     fix_ticker(c, symbol)
     if name:
         _rename(c, name)

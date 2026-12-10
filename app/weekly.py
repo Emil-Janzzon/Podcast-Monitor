@@ -14,7 +14,7 @@ import json
 from datetime import date, datetime, timedelta
 
 from .config import DEEPSEEK_MODEL, DEEPSEEK_THINKING, EXTRACT_OFFPEAK_ONLY
-from .db import (SessionLocal, init_db, Episode, Podcast, EpisodeSummary, EpisodeCompanyMention,
+from .db import (utcnow, SessionLocal, init_db, Episode, Podcast, EpisodeSummary, EpisodeCompanyMention,
                  Company, WeeklyBrief)
 from .extract import client, is_peak, parse_json_loose, _usage, to_conviction
 
@@ -124,7 +124,7 @@ def generate(db, week, force=False):
     if existing:
         existing.brief_json = json.dumps(brief, ensure_ascii=False)
         existing.episode_count = len(episodes)
-        existing.created_at = datetime.utcnow()
+        existing.created_at = utcnow()
     else:
         db.add(WeeklyBrief(week=week, brief_json=json.dumps(brief, ensure_ascii=False),
                            episode_count=len(episodes)))

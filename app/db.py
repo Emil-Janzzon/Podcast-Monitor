@@ -3,11 +3,17 @@ from sqlalchemy import (
     Boolean, Float, UniqueConstraint
 )
 from sqlalchemy.orm import declarative_base, sessionmaker
-from datetime import datetime
+from datetime import datetime, timezone
 from .config import DATABASE_URL
 
 is_sqlite = DATABASE_URL.startswith("sqlite")
 connect_args = {"check_same_thread": False, "timeout": 30} if is_sqlite else {}
+
+def utcnow():
+    """The current UTC time without a timezone, the way it is stored in the database
+    (datetime.utcnow() is deprecated)."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
 engine = create_engine(DATABASE_URL, connect_args=connect_args)
 
 if is_sqlite:
@@ -29,7 +35,7 @@ class Podcast(Base):
     name = Column(String, nullable=False)
     rss_url = Column(String, nullable=False, unique=True)
     active = Column(Boolean, default=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow)
 
 
 class Episode(Base):
@@ -46,7 +52,7 @@ class Episode(Base):
     status = Column(String, default="discovered")
     # discovered -> downloaded -> transcribed -> done ; any stage can -> error
     error_message = Column(Text, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow)
     __table_args__ = (UniqueConstraint("podcast_id", "guid", name="uq_episode_guid"),)
 
 
@@ -58,7 +64,7 @@ class Transcript(Base):
     raw_text = Column(Text, nullable=False)
     language = Column(String, nullable=True)
     segments_json = Column(Text, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow)
 
 
 class EpisodeSummary(Base):
@@ -70,7 +76,7 @@ class EpisodeSummary(Base):
     key_points_json = Column(Text, nullable=False)
     episode_type = Column(String, nullable=True)   # aktiesnack / intervju / tema / blandat
     analysis_json = Column(Text, nullable=True)    # full DeepSeek result (takeaways, tips, ads...)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow)
 
 
 class Company(Base):
@@ -119,7 +125,7 @@ class SymbolSuggestion(Base):
     exchange = Column(String)
     score = Column(Float)
     status = Column(String, default="pending")      # pending / accepted / rejected
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow)
     __table_args__ = (UniqueConstraint("company_id", "symbol", name="uq_suggestion"),)
 
 
@@ -130,7 +136,7 @@ class WeeklyBrief(Base):
     week = Column(String, nullable=False, unique=True)   # ISO week, e.g. 2026-W49
     brief_json = Column(Text, nullable=False)
     episode_count = Column(Integer, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow)
 
 
 class EpisodeCompanyMention(Base):
@@ -160,7 +166,7 @@ class Job(Base):
     error_message = Column(Text, nullable=True)
     started_at = Column(DateTime, nullable=True)
     finished_at = Column(DateTime, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow)
 
 
 def _add_missing_columns():

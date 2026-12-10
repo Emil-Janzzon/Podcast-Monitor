@@ -28,7 +28,7 @@ import httpx
 
 from .companies import _fold
 from .config import PROJECT_ROOT
-from .db import SessionLocal, init_db, Company, Ticker, SymbolSuggestion
+from .db import SessionLocal, init_db, Company, Ticker, SymbolSuggestion, utcnow
 
 SOURCES = {
     "equities.bz2": "https://raw.githubusercontent.com/JerBouma/FinanceDatabase/main/compression/equities.bz2",
@@ -294,7 +294,7 @@ def mark_unlisted(db, company_id):
     c = db.get(Company, company_id)
     c.listed = False
     c.yahoo_symbol = "-"
-    c.price_checked_at = datetime.utcnow()
+    c.price_checked_at = utcnow()
     for s in db.query(SymbolSuggestion).filter_by(company_id=company_id, status="pending"):
         s.status = "rejected"
 

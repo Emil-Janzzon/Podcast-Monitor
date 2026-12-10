@@ -4,7 +4,7 @@ import re
 from urllib.parse import urlparse
 import httpx
 from tqdm import tqdm
-from .db import SessionLocal, init_db, Episode, Podcast
+from .db import SessionLocal, init_db, Episode, Podcast, utcnow
 from datetime import datetime, timedelta
 from .config import AUDIO_DIR, BACKFILL_DAYS
 
@@ -32,7 +32,7 @@ def apply_cutoff(db, days=None, podcast_ids=None, quiet=False):
             .update({Episode.status: "discovered"}, synchronize_session=False)
         db.commit()
         return
-    cutoff = datetime.utcnow() - timedelta(days=days)
+    cutoff = utcnow() - timedelta(days=days)
     n_skip = (scope(db.query(Episode).filter(Episode.status == "discovered", Episode.published_at < cutoff))
               .update({Episode.status: "skipped"}, synchronize_session=False))
     scope(db.query(Episode).filter(Episode.status == "skipped", Episode.published_at >= cutoff)) \

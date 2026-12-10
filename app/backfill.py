@@ -9,7 +9,7 @@ from .transcribe_local import transcribe_pending
 from .extract import extract_pending
 from .manage import retry_errors
 from .pipeline import run_extras
-from .db import SessionLocal, Podcast
+from .db import SessionLocal, Podcast, utcnow
 
 
 def pick_podcasts(wanted):
@@ -37,7 +37,7 @@ def preview(days, podcast_ids):
     from .config import BACKFILL_DAYS
     from .db import Episode
     days = BACKFILL_DAYS if days is None else days
-    cutoff = datetime.utcnow() - timedelta(days=days) if days > 0 else None
+    cutoff = utcnow() - timedelta(days=days) if days > 0 else None
     db = SessionLocal()
     try:
         q = db.query(Podcast)
