@@ -203,6 +203,8 @@ python -m app.prices --set 42 FLAT-B.ST --name "Flat Capital"   # ...and correct
 python -m app.universe --refresh         # download the list of listed companies again
 python -m app.universe --match           # suggest symbols for companies that lack one
 python -m app.weekly --week 2026-W49     # (re)write a weekly brief
+python -m app.weekly --all                # briefs for every week with episodes (after a backfill)
+python -m app.weekly --all --force        # rewrite all of them
 ```
 
 The Kurssymboler page does the same as `--set` from the browser.

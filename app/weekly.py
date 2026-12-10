@@ -69,6 +69,13 @@ def _episodes_in(db, week):
             .order_by(Episode.published_at).all())
 
 
+def all_weeks(db):
+    """Every ISO week that has at least one analysed episode, oldest first."""
+    days = db.query(Episode.published_at).filter(Episode.status == "done",
+                                                 Episode.published_at.isnot(None)).all()
+    return sorted({iso_week(d.date()) for (d,) in days})
+
+
 def build_input(db, episodes):
     parts = []
     for ep in episodes:
@@ -125,7 +132,9 @@ def generate(db, week, force=False):
     return brief
 
 
-def update_briefs(weeks=None, force=False, force_now=False):
+def update_briefs(weeks=None, force=False, force_now=False, every_week=False):
+    """Write briefs for `weeks` (default: last week and this week). `every_week`: every week
+    with analysed episodes, e.g. after backfilling older episodes."""
     init_db()
     if EXTRACT_OFFPEAK_ONLY and is_peak() and not force_now:
         print("[weekly] DeepSeek peak hours – skipping, will run on the next off-peak run (--now forces).")
@@ -134,6 +143,10 @@ def update_briefs(weeks=None, force=False, force_now=False):
     weeks = weeks or [iso_week(today - timedelta(days=7)), iso_week(today)]
     db = SessionLocal()
     try:
+        if every_week:
+            weeks = all_weeks(db)
+            print(f"[weekly] {len(weeks)} week(s) with episodes, {weeks[0]} to {weeks[-1]}"
+                  f"{'' if force else ' (unchanged weeks are skipped; --force rewrites them)'}")
         for week in weeks:
             try:
                 brief = generate(db, week, force)
@@ -150,7 +163,8 @@ def update_briefs(weeks=None, force=False, force_now=False):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="Write weekly briefs across all podcasts")
     ap.add_argument("--week", nargs="*", help="ISO week(s), e.g. 2026-W49")
+    ap.add_argument("--all", action="store_true", help="every week that has analysed episodes")
     ap.add_argument("--force", action="store_true", help="regenerate even if nothing changed")
     ap.add_argument("--now", action="store_true", help="run even during DeepSeek peak hours")
     a = ap.parse_args()
-    update_briefs(a.week, a.force, a.now)
+    update_briefs(a.week, a.force, a.now, every_week=a.all)
