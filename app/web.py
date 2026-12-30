@@ -82,7 +82,7 @@ def helpers():
         return "–" if v is None else (f"{v * 100:+.1f} %" if signed else f"{v * 100:.0f} %")
 
     return dict(avatar=avatar, url_with=url_with, pct=pct, CONV=wd.CONV_LABEL,
-                SENT=wd.SENT_LABEL, ACTION=wd.ACTION_LABEL,
+                SENT=wd.SENT_LABEL, ACTION=wd.ACTION_LABEL, SHORT_LABEL=wd.SHORT_LABEL,
                 TYPE=wd.TYPE_LABEL, PERIODS=PERIODS, nav=request.endpoint)
 
 
@@ -281,6 +281,8 @@ def track():
     if days not in dict(TRACK_PERIODS):
         days = 0
     conv = _int("conv")
+    if conv not in (5, 4, 3):       # only positive opinions are scored
+        conv = None
     horizon = _int("horizon", 0)    # how long after each opinion to measure, 0 = until today
     if horizon not in wd.HORIZONS:
         horizon = 0

@@ -100,12 +100,15 @@ Regler för "companies":
   1 = nämns i förbigående. För importance 1: bara "points" med en punkt, och tomma
   listor för bull/bear/watch, valuation=null.
 - sentiment = talarnas syn på bolaget/aktien (inte på börsen i stort).
-- conviction = hur starkt talarna tror på aktien, 1-5:
+- conviction = talarnas syn på AKTIEN, 1-5. Skalan gäller alltid om de tror att aktien går
+  upp eller ner, aldrig hur säkra de är på sin idé:
   5 = mycket stark köpvilja/övertygelse (köper, ökar, "ett av mina bästa case")
   4 = positiv, gillar aktien, kan tänka sig köpa/behålla
   3 = neutral eller avvaktande, även om de äger eller har köpt lite; blandade åsikter
   2 = skeptisk, skulle inte köpa, har minskat
   1 = mycket negativ (sålt allt, blankar, "håll er borta")
+  Den som blankar eller tror att aktien ska falla får 1-2, även om de är mycket säkra.
+  Exempel: "mitt bästa blankningscase" = 1, inte 5.
   Passerande omnämnanden utan åsikt får 3. Ange en heltalssiffra.
 - figures: bara siffror som faktiskt sägs i podden (multiplar, riktkurser, köp/säljkurser,
   positionsstorlek, tillväxt). Gissa eller räkna aldrig fram egna siffror.
@@ -246,6 +249,9 @@ def normalize_result(r):
         ticker = _null(c.get("ticker"))
         sentiment = SENTIMENTS.get(str(c.get("sentiment") or "").lower(), "neutral")
         conviction = to_conviction(c.get("conviction"), sentiment)
+        action = ACTIONS.get(str(c.get("action") or "").lower(), "none")
+        if action == "short" and conviction > 2:    # rated the idea instead of the share
+            conviction = 6 - conviction if conviction >= 4 else 2
         companies.append({
             "name": _null(c["name"]),
             "ticker": ticker.upper().lstrip("$") if ticker else None,
@@ -254,7 +260,7 @@ def normalize_result(r):
             "importance": importance,
             "sentiment": sentiment_for(conviction, sentiment),
             "conviction": conviction,
-            "action": ACTIONS.get(str(c.get("action") or "").lower(), "none"),
+            "action": action,
             "who": _null(c.get("who")),
             "timestamp": _null(c.get("timestamp")) if ts_to_seconds(_null(c.get("timestamp"))) is not None else None,
             "points": _as_list(c.get("points")),

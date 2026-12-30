@@ -10,11 +10,11 @@
 <span class="dot s-{{ sentiment }}"></span><span class="dot-label">{{ SENT.get(sentiment, sentiment) }}</span>
 {%- endmacro %}
 
-{% macro conv(level, label=True) -%}
+{% macro conv(level, label=True, shorted=False) -%}
 {% set level = (level or 3)|round|int %}
-<span class="conv c{{ level }}" title="Övertygelse {{ level }}/5 – {{ CONV.get(level) }}">
+<span class="conv c{{ level }}" title="Övertygelse {{ level }}/5 – {{ SHORT_LABEL if shorted else CONV.get(level) }}">
   <span class="conv-bars">{% for i in range(1, 6) %}<i class="{{ 'on' if i <= level }}"></i>{% endfor %}</span>
-  {% if label %}<span class="conv-label">{{ CONV.get(level) }}</span>{% endif %}
+  {% if label %}<span class="conv-label">{{ SHORT_LABEL if shorted else CONV.get(level) }}</span>{% endif %}
 </span>
 {%- endmacro %}
 
@@ -63,7 +63,7 @@
       {% if show_episode %}<span class="ccard-ep">{{ m.date_label }} · {{ m.podcast }}</span>{% endif %}
       <span class="ccard-name">{{ m.episode_title if show_episode else m.name }}</span>
       <span class="ccard-meta">
-        {{ conv(m.conviction) }}
+        {{ conv(m.conviction, shorted=m.shorted) }}
         {% if m.exchange and not show_episode %}<span class="sep">·</span>{{ m.exchange }}{% endif %}
         {% if m.ticker and not show_episode %}<span class="sep">·</span><span class="ticker">{{ m.ticker }}</span>{% endif %}
         {% if m.action %}<span class="act act-{{ m.action }}">{{ ACTION[m.action]|upper }}</span>{% endif %}

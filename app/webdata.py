@@ -12,6 +12,7 @@ SENT_LABEL = {"positive": "Positiv", "negative": "Negativ", "neutral": "Neutral"
 ACTION_LABEL = {"bought": "Köpt", "sold": "Sålt", "owns": "Äger", "short": "Blankar"}
 TYPE_LABEL = {"aktiesnack": "Aktiesnack", "intervju": "Intervju", "tema": "Tema", "blandat": "Blandat"}
 CONV_LABEL = {1: "Mycket negativ", 2: "Skeptisk", 3: "Neutral", 4: "Positiv", 5: "Stark köpvilja"}
+SHORT_LABEL = "Negativ (blankar)"
 SENT_CONVICTION = {"positive": 4, "negative": 2, "neutral": 3, "mixed": 3}
 NO_SYMBOL = "-"
 
@@ -106,12 +107,29 @@ def _where(podcast_id=None, days=None, alias="e"):
     return w, p
 
 
+# A short rated 4-5 is a strong belief that the share will FALL: the analysis rated the idea
+# instead of the share. It is read as the opposite rating, 5 -> 1 and 4 -> 2, everywhere;
+# the database keeps what the analysis said.
+def shorted_high(conviction, action):
+    return action == "short" and conviction >= 4
+
+
 def _conv_sql(conn, alias="m"):
     """SQL for a mention's 1-5 conviction (older rows: derived from sentiment)."""
-    from_sent = (f"CASE {alias}.sentiment WHEN 'positive' THEN 4 WHEN 'negative' THEN 2 ELSE 3 END")
-    if "conviction" in columns(conn, "episode_company_mentions"):
-        return f"COALESCE({alias}.conviction, {from_sent})"
-    return from_sent
+    cols = columns(conn, "episode_company_mentions")
+    conv = f"CASE {alias}.sentiment WHEN 'positive' THEN 4 WHEN 'negative' THEN 2 ELSE 3 END"
+    if "conviction" in cols:
+        conv = f"COALESCE({alias}.conviction, {conv})"
+    if "action" in cols:        # same rule as shorted_high
+        conv = f"CASE WHEN {alias}.action = 'short' AND {conv} >= 4 THEN 6 - {conv} ELSE {conv} END"
+    return conv
+
+
+def _sent_sql(conn, alias="m"):
+    """SQL for a mention's sentiment, negative for a short rated 4-5."""
+    if "action" not in columns(conn, "episode_company_mentions"):
+        return f"{alias}.sentiment"
+    return f"CASE WHEN {alias}.action = 'short' AND {alias}.sentiment = 'positive' THEN 'negative' ELSE {alias}.sentiment END"
 
 
 def _mention_dict(r):
@@ -124,11 +142,15 @@ def _mention_dict(r):
     sentiment = r["sentiment"] or "neutral"
     conviction = (r["conviction"] if "conviction" in keys else None) or notes.get("conviction") \
         or SENT_CONVICTION.get(sentiment, 3)
+    conviction = int(conviction)
+    shorted = shorted_high(conviction, action)
+    if shorted:
+        conviction, sentiment = 6 - conviction, "negative"
     return {
-        "conviction": int(conviction), "figures": notes.get("figures") or [],
+        "conviction": conviction, "shorted": shorted, "figures": notes.get("figures") or [],
         "company_id": r["company_id"], "name": r["company"], "ticker": r["ticker"],
         "exchange": r["exchange"] if "exchange" in keys else notes.get("exchange"),
-        "sentiment": r["sentiment"] or "neutral", "action": action if action in ACTION_LABEL else None,
+        "sentiment": sentiment, "action": action if action in ACTION_LABEL else None,
         "importance": importance, "timestamp": ts, "seconds": ts_seconds(ts),
         "mention_count": r["mention_count"] or 1, "who": notes.get("who"),
         "points": points, "bull": notes.get("bull") or [], "bear": notes.get("bear") or [],
@@ -175,9 +197,9 @@ def top_companies(conn, days=30, podcast_id=None, listed_only=False, sentiment=N
                COUNT(DISTINCT m.episode_id) AS episodes,
                COUNT(DISTINCT e.podcast_id) AS podcasts,
                SUM(COALESCE(m.mention_count, 1)) AS mentions,
-               SUM(m.sentiment = 'positive') AS pos,
-               SUM(m.sentiment = 'negative') AS neg,
-               SUM(m.sentiment IN ('neutral', 'mixed')) AS neu,
+               SUM({_sent_sql(conn)} = 'positive') AS pos,
+               SUM({_sent_sql(conn)} = 'negative') AS neg,
+               SUM({_sent_sql(conn)} IN ('neutral', 'mixed')) AS neu,
                AVG({_conv_sql(conn)}) AS conviction,
                MAX(e.published_at) AS last
         FROM companies c
@@ -225,7 +247,7 @@ def episodes(conn, podcast_id=None, days=None, etype=None, q=None, status=("done
         d["teaser"] = summary[:320] + ("…" if len(summary) > 320 else "")
         d["companies"] = [
             {"id": m["company_id"], "name": m["name"], "sentiment": m["sentiment"]}
-            for m in conn.execute("""SELECT m.company_id, c.name, m.sentiment FROM episode_company_mentions m
+            for m in conn.execute(f"""SELECT m.company_id, c.name, {_sent_sql(conn)} AS sentiment FROM episode_company_mentions m
                                      JOIN companies c ON c.id = m.company_id WHERE m.episode_id = ?
                                      ORDER BY COALESCE(m.importance, 2) DESC, m.id""", (d["id"],))]
         out.append(d)
@@ -338,7 +360,8 @@ def opinion_history(conn, company, mentions):
                 if prev is not None and m["conviction"] != prev:
                     changed = m["conviction"] - prev
                 prev = m["conviction"]
-            timeline.append({"date": m["date_label"], "conv": m["conviction"], "passing": m["importance"] < 2,
+            timeline.append({"date": m["date_label"], "conv": m["conviction"], "shorted": m["shorted"],
+                             "passing": m["importance"] < 2,
                              "action": ACTION_LABEL.get(m["action"]), "action_key": m["action"],
                              "who": m["who"], "points": m["points"][:3], "bull": m["bull"][:2],
                              "bear": m["bear"][:2], "quote": m["quote"], "episode_id": m["episode_id"],
@@ -347,7 +370,7 @@ def opinion_history(conn, company, mentions):
             "podcast": pod, "timeline": timeline,
             "points": [{"x": x(m["date"]), "conv": m["conviction"], "passing": m["importance"] < 2,
                         "date": m["date_label"], "episode_id": m["episode_id"], "title": m["episode_title"],
-                        "label": CONV_LABEL.get(m["conviction"]), "action": ACTION_LABEL.get(m["action"]),
+                        "label": SHORT_LABEL if m["shorted"] else CONV_LABEL.get(m["conviction"]), "action": ACTION_LABEL.get(m["action"]),
                         "point": (m["points"] or [""])[0]} for m in ms],
             "line": [(x(m["date"]), m["conviction"]) for m in real],
             "first": first, "last": last, "n": len(real),
@@ -640,12 +663,23 @@ def measure(book, sym, bench, day, horizon=0, currencies=None):
     return out
 
 
+# The track record only scores positive opinions: whether a negative one was "right" was hard
+# to read. True scores them again (right = the share lagged the index), but the Track record
+# page then needs its columns for them back (see track.html in commit 5ad45db).
+SCORE_NEGATIVE = False
+
+
 def direction(conviction, action):
     """+1 = a positive opinion, -1 = negative, 0 = not counted. The conviction decides; for
-    a neutral 3 what they did does (just owning the share is not an opinion)."""
-    if conviction != 3:
-        return 1 if conviction > 3 else -1
-    return {"bought": 1, "sold": -1, "short": -1}.get(action, 0)
+    a neutral 3 what they did does (just owning the share is not an opinion). Shorting is
+    always negative, whatever the conviction."""
+    if action == "short":
+        way = -1
+    elif conviction != 3:
+        way = 1 if conviction > 3 else -1
+    else:
+        way = {"bought": 1, "sold": -1, "short": -1}.get(action, 0)
+    return way if way > 0 or SCORE_NEGATIVE else 0
 
 
 def confirmed_bids(conn):
@@ -753,16 +787,16 @@ def track_record(conn, days=None, podcast_id=None, conviction=None, horizon=0,
     pods.sort(key=lambda p: -p["bull"]["avg_excess"] if p["bull"]["n"] else 9)
 
     def listed(group):
-        group = [c for c in group if c["excess"] is not None and (c["direction"] or conviction == 3)
+        group = [c for c in group if c["excess"] is not None and (c["direction"] or SCORE_NEGATIVE and conviction == 3)
                  and (not conviction or c["conviction"] == conviction)]
-        # most right first: a negative opinion is right when the share lags the index
+        # best first (a negative opinion is right when the share lags the index)
         return sorted(group, key=lambda c: -c["excess"] * (c["direction"] or 1))
 
     bid_calls = listed(after_bid)
-    # what they do with their own money, whatever they say about the share
+    # the shares they own or bought themselves
     own = [{"action": a, "up": a != "sold",
-            **_stats([c for c in cs if c["action"] == a], -1 if a == "sold" else 1)}
-           for a in ("owns", "bought", "sold")]
+            **_stats([c for c in (cs if SCORE_NEGATIVE else views) if c["action"] == a], -1 if a == "sold" else 1)}
+           for a in (("owns", "bought", "sold") if SCORE_NEGATIVE else ("owns", "bought"))]
     total = _score(views)
     status = [c["status"] for c in views]
     return {"total": total, "podcasts": pods, "calls": listed(cs), "own": own,

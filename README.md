@@ -24,13 +24,12 @@ yourself: see [Choosing podcasts](#choosing-podcasts).
 - **Trends** – for the last 7, 14 or 30 days: the most positive and most negative
   companies, what is discussed far more than usual, new names, where the mood has
   turned and where the podcasts disagree.
-- **Track record** – how each share has done since every opinion, compared with an index,
-  per podcast and per opinion: did the positive calls beat the market, and did the negative
-  ones lag it? Measured until today or over a fixed 1, 3, 6 or 12 months after the opinion,
-  for the opinions of the last week up to all of them. The index is picked automatically
-  (the Stockholm market for Nordic shares, S&P 500 for the rest) or by you: OMXS30, the
-  Stockholm market, Swedish small caps, S&P 500 or the world. A separate table shows how the
-  shares did that the hosts own, bought or sold themselves.
+- **Track record** – how the shares the podcasts were positive about have done since,
+  compared with an index: did they beat the market? Per podcast and per opinion, until today
+  or over a fixed 1, 3, 6 or 12 months after the opinion, for the opinions of the last week
+  up to all of them. The index is picked automatically (the Stockholm market for Nordic
+  shares, S&P 500 for the rest) or by you: OMXS30, the Stockholm market, Swedish small caps,
+  S&P 500 or the world. Negative opinions are shown on the company pages but not scored.
 - **Takeover bids kept apart** – an opinion given after a bid is about whether the deal goes
   through, so it is listed separately and not counted. Likely bids are found in the share
   prices; you confirm or reject them.
@@ -102,12 +101,19 @@ A few problems that were more interesting than they look:
   misses many small Nordic companies, so names are also matched against a reference
   list of listed companies ([FinanceDatabase](https://github.com/JerBouma/FinanceDatabase)
   and the Nasdaq Trader symbol directory, refreshed monthly). Only exact matches are
-  used automatically; close ones become suggestions to confirm in the web app.
+  used automatically; close ones become suggestions to confirm in the web app. A symbol for
+  another share class of a company already in the list merges the two; if it is unclear
+  which company is meant, nothing is changed and the page says why.
 - **A fair comparison.** Dividends and spin-offs count, for the share and for the index
   (except in the OMXS30 option without dividends, which is marked as such). With an index you
   choose, both sides are converted to SEK. A share that is no longer traded still counts, and
-  both it and the index are measured to its last trading day. A neutral opinion only counts if
-  the hosts bought or sold. Podcast figures are medians, so one crash doesn't decide them.
+  both it and the index are measured to its last trading day. Only positive
+  opinions are scored: conviction 4–5, or a neutral 3 if the hosts bought. Podcast figures
+  are medians, so one crash doesn't decide them.
+- **A confident short is not a buy.** Asked for a conviction from 1 to 5, the LLM sometimes
+  rated how sure the hosts were of the idea, so a "best short" got a 5. The prompt now says that
+  the scale is about the share, a high rating on a short is turned around before it is
+  saved, and older ones are read the same way and shown as negative.
 
 ## Setup
 
@@ -199,7 +205,7 @@ On Windows, `start_gui.bat` starts the web app. To run automatically, schedule
 | Bolag → Kurssymboler | Confirm suggested share price symbols, or enter one by hand |
 | Bolag → Dubletter | Merge companies that are the same |
 | Bolag → Bud | Confirm or reject suspected takeover bids, or add one by hand |
-| Track record | How the opinions turned out, per podcast and per opinion. Choose podcast, age of the opinions (Åsikter från), index (Jämför med), conviction and how long to measure (Kursutveckling) |
+| Track record | How the positive opinions turned out, per podcast and per opinion. Choose podcast, age of the opinions (Åsikter från), index (Jämför med), rating and how long to measure (Kursutveckling) |
 | Sök | Full-text search in all transcripts |
 | Status | Episodes per podcast and status, and the latest errors |
 

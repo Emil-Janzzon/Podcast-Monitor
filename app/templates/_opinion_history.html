@@ -82,8 +82,8 @@
     {% for r in hist.rows %}
     <tr onclick="location.href='{{ url_for('episode_page', episode_id=r.last.episode_id) }}'">
       <td>{{ r.podcast }}</td>
-      <td>{{ conv(r.first.conviction, label=False) }} <span class="muted small">{{ r.first.date_label }}</span></td>
-      <td>{{ conv(r.last.conviction) }} <span class="muted small">{{ r.last.date_label }}</span></td>
+      <td>{{ conv(r.first.conviction, label=False, shorted=r.first.shorted) }} <span class="muted small">{{ r.first.date_label }}</span></td>
+      <td>{{ conv(r.last.conviction, shorted=r.last.shorted) }} <span class="muted small">{{ r.last.date_label }}</span></td>
       <td class="num">{% if r.change is none %}<span class="muted">–</span>{% elif r.change > 0 %}<span class="pos">▲ +{{ r.change }}</span>{% elif r.change < 0 %}<span class="neg">▼ {{ r.change }}</span>{% else %}<span class="muted">oförändrad</span>{% endif %}</td>
       <td class="num">{{ r.n }}</td>
       <td class="muted small">{{ (r.last.points or [''])[0] }}</td>
@@ -99,14 +99,14 @@
     <summary><b>{{ r.podcast }}</b>
       <span class="muted small">{{ r.timeline|length }} {{ 'gång' if r.timeline|length == 1 else 'gånger' }} ·
         {{ r.timeline[0].date }}{% if r.timeline|length > 1 %} – {{ r.timeline[-1].date }}{% endif %}</span>
-      <span class="said-path">{% for t in r.timeline if not t.passing %}{{ conv(t.conv, label=False) }}{% if not loop.last %}<span class="muted">→</span>{% endif %}{% endfor %}</span>
+      <span class="said-path">{% for t in r.timeline if not t.passing %}{{ conv(t.conv, label=False, shorted=t.shorted) }}{% if not loop.last %}<span class="muted">→</span>{% endif %}{% endfor %}</span>
     </summary>
     <ol class="said-list">
       {% for t in r.timeline|reverse %}
       <li class="{{ 'passing' if t.passing }}">
         <div class="said-head">
           <a href="{{ url_for('episode_page', episode_id=t.episode_id) }}{% if t.seconds %}#t={{ t.seconds }}{% endif %}" class="mono">{{ t.date }}</a>
-          {{ conv(t.conv) }}
+          {{ conv(t.conv, shorted=t.shorted) }}
           {% if t.action %}<span class="act act-{{ t.action_key }}">{{ t.action|upper }}</span>{% endif %}
           {% if t.who %}<span class="muted small">· {{ t.who }}</span>{% endif %}
           {% if t.passing %}<span class="muted small">· i förbigående</span>{% endif %}
