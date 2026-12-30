@@ -24,9 +24,16 @@ yourself: see [Choosing podcasts](#choosing-podcasts).
 - **Trends** – for the last 7, 14 or 30 days: the most positive and most negative
   companies, what is discussed far more than usual, new names, where the mood has
   turned and where the podcasts disagree.
-- **Track record** – share prices from the day of each opinion compared with the index
-  (OMXS30 for Nordic stocks, S&P 500 otherwise), per podcast: did the "buy" calls beat
-  the market, were the negative calls right? Medians, so one crash doesn't decide it.
+- **Track record** – how each share has done since every opinion, compared with an index,
+  per podcast and per opinion: did the positive calls beat the market, and did the negative
+  ones lag it? Measured until today or over a fixed 1, 3, 6 or 12 months after the opinion,
+  for the opinions of the last week up to all of them. The index is picked automatically
+  (the Stockholm market for Nordic shares, S&P 500 for the rest) or by you: OMXS30, the
+  Stockholm market, Swedish small caps, S&P 500 or the world. A separate table shows how the
+  shares did that the hosts own, bought or sold themselves.
+- **Takeover bids kept apart** – an opinion given after a bid is about whether the deal goes
+  through, so it is listed separately and not counted. Likely bids are found in the share
+  prices; you confirm or reject them.
 - **Weekly brief** – one LLM-written summary of the week across all podcasts: themes,
   most discussed companies, disagreements, trades the hosts made, new ideas, events.
 - **How the view on a company has changed** – per podcast, conviction over time on a
@@ -64,10 +71,12 @@ flowchart LR
 | Transcribe | `app/transcribe_local.py` | KBLab's Swedish Whisper, batched on GPU, int8 on CPU |
 | Extract | `app/extract.py` | One LLM call per episode, strict JSON, normalised and validated |
 | Companies | `app/companies.py` | Matching across share classes / spellings, merging |
-| Prices | `app/prices.py` | Resolves Yahoo symbols, verifies the company name, stores daily closes |
+| Prices | `app/prices.py` | Resolves Yahoo symbols, verifies the company name, stores daily closes, dividends, splits and exchange rates |
+| Indices | `app/indices.py` | The indices to compare with, and which one is used automatically |
+| Takeover bids | `app/bids.py` | Finds likely bids in the prices (a jump, then hardly any movement) |
 | Ticker list | `app/universe.py` | Reference list of listed companies, exact and fuzzy name matching |
 | Weekly brief | `app/weekly.py` | Summarises the stored analyses (not the transcripts) – about a cent a week |
-| Web | `app/web.py`, `app/webdata.py`, `app/templates/` | Flask + Jinja, read-only SQL |
+| Web | `app/web.py`, `app/webdata.py`, `app/templates/` | Flask + Jinja; plain SQL for reading, small forms for merging, symbols and bids |
 
 ## Engineering notes
 
@@ -94,6 +103,11 @@ A few problems that were more interesting than they look:
   list of listed companies ([FinanceDatabase](https://github.com/JerBouma/FinanceDatabase)
   and the Nasdaq Trader symbol directory, refreshed monthly). Only exact matches are
   used automatically; close ones become suggestions to confirm in the web app.
+- **A fair comparison.** Dividends and spin-offs count, for the share and for the index
+  (except in the OMXS30 option without dividends, which is marked as such). With an index you
+  choose, both sides are converted to SEK. A share that is no longer traded still counts, and
+  both it and the index are measured to its last trading day. A neutral opinion only counts if
+  the hosts bought or sold. Podcast figures are medians, so one crash doesn't decide them.
 
 ## Setup
 
@@ -184,7 +198,8 @@ On Windows, `start_gui.bat` starts the web app. To run automatically, schedule
 | Bolag | Every company: what each podcast said, the share price since, a playlist |
 | Bolag → Kurssymboler | Confirm suggested share price symbols, or enter one by hand |
 | Bolag → Dubletter | Merge companies that are the same |
-| Track record | How the opinions turned out, per podcast and per opinion |
+| Bolag → Bud | Confirm or reject suspected takeover bids, or add one by hand |
+| Track record | How the opinions turned out, per podcast and per opinion. Choose podcast, age of the opinions (Åsikter från), index (Jämför med), conviction and how long to measure (Kursutveckling) |
 | Sök | Full-text search in all transcripts |
 | Status | Episodes per podcast and status, and the latest errors |
 
@@ -200,6 +215,10 @@ python -m app.extract --episode 12 --now # redo one episode
 python -m app.companies duplicates       # list likely duplicate companies (dedupe to merge)
 python -m app.prices --set 42 FLAT-B.ST  # fix a company's price symbol (merges if another company has it)
 python -m app.prices --set 42 FLAT-B.ST --name "Flat Capital"   # ...and correct a misheard name
+python -m app.prices                     # update share prices now (also done after every run)
+python -m app.prices --recheck           # look again for symbols that were not found
+python -m app.prices --refetch           # fetch all prices and dividends again
+python -m app.bids                       # look for takeover bids in the stored prices
 python -m app.universe --refresh         # download the list of listed companies again
 python -m app.universe --match           # suggest symbols for companies that lack one
 python -m app.weekly --week 2026-W49     # (re)write a weekly brief
@@ -209,6 +228,18 @@ python -m app.weekly --all --force        # rewrite all of them
 
 The Kurssymboler page does the same as `--set` from the browser.
 
+### Shares that Yahoo lacks
+
+Prices for a share that Yahoo does not have can be added by hand in `data/manual_prices.csv`.
+The file is optional and is not part of the repository, since price data usually may not be
+republished. The symbol must end in `.NGM`; when the file is saved, set the same
+symbol on the company under Bolag → Kurssymboler. One row per closing price, in SEK (made-up figures):
+
+```csv
+symbol,day,close,source
+EXAMPLE.NGM,2026-01-02,12.50,example.com
+```
+
 ## Configuration
 
 All settings live in `.env` (see `.env.example`):
@@ -216,7 +247,7 @@ All settings live in `.env` (see `.env.example`):
 | Setting | Default | Meaning |
 |---|---|---|
 | `DEEPSEEK_API_KEY` | – | Required for the analysis step |
-| `BACKFILL_DAYS` | 30 | Only process episodes from the last N days (0 = all) |
+| `BACKFILL_DAYS` | 365 | Only process episodes from the last N days (0 = all). `.env.example` sets it to 30, for a quick start |
 | `DEEPSEEK_MODEL` | `deepseek-flash` | Model for episode analysis and weekly briefs |
 | `EXTRACT_OFFPEAK_ONLY` | `true` | Wait for the provider's half-price hours |
 | `DEEPSEEK_MAX_TOKENS` | 16000 | Answer limit per episode; doubled automatically if an answer is cut off |
@@ -234,10 +265,11 @@ app/
   discover.py, rss.py, download.py         fetching
   transcribe_local.py, ads.py              transcription and ad detection
   extract.py, companies.py                 LLM analysis and company matching
-  prices.py, universe.py, weekly.py        track record, ticker list and weekly brief
+  prices.py, indices.py, bids.py           share prices, indices and takeover bids
+  universe.py, weekly.py                   ticker list and weekly brief
   db.py, config.py, manage.py              storage, settings (FEEDS), maintenance
   web.py, webdata.py, templates/, static/  web app
-data/                                      database, audio, transcripts, ticker list (not in git)
+data/                                      database, audio, transcripts, ticker list, own prices (not in git)
 ```
 
 ## Disclaimer

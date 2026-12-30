@@ -22,6 +22,11 @@
 <span class="ret {{ 'pos' if v is not none and v > 0 else ('neg' if v is not none and v < 0 else 'muted') }}{{ ' small' if small }}">{{ pct(v) }}</span>
 {%- endmacro %}
 
+{# the same number, coloured by whether the podcast was right instead of by its sign #}
+{% macro verdict(v, right) -%}
+<span class="ret {{ 'muted' if right is none else ('pos' if right else 'neg') }}">{{ pct(v) }}</span>
+{%- endmacro %}
+
 {% macro section(title) -%}
 <h2 class="section"><span></span>{{ title }}</h2>
 {%- endmacro %}

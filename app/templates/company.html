@@ -11,7 +11,7 @@
       {% if c.ticker %}{{ c.ticker }}{% endif %}{% if c.exchange %} · {{ c.exchange }}{% endif %}
       {% if c.listed == 0 and not c.ticker %}Onoterat{% endif %}
       {% if c.aliases %} · även: {{ c.aliases|join(', ') }}{% endif %}
-      {% if price %} · {{ price.symbol }} {{ '%.2f'|format(price.close) }} ({{ price.day }}){% endif %}
+      {% if price %} · {{ price.symbol }} {{ price.close|price }} ({{ price.day }}){% endif %}
     </p>
   </div>
   <div class="company-badge">{{ badge(d.sentiment) }}</div>
@@ -22,7 +22,7 @@
   <div><b class="neg">{{ d.neg }}</b><span>negativa</span></div>
   <div><b>{{ d.neu }}</b><span>neutrala/blandade</span></div>
   {% set first = returns.values()|selectattr('ret', 'ne', none)|list|last %}
-  {% if first %}<div><b>{{ ret(first.ret) }}</b><span>sedan första omnämnandet ({{ first.date_label }}) · {{ first.bench }} {{ pct(first.bench_ret) }}</span></div>{% endif %}
+  {% if first %}<div><b>{{ ret(first.ret) }}</b><span>{{ 'sedan första omnämnandet' if first.episode_id == d.mentions[-1].episode_id else 'sedan första omnämnandet med kurs' }} ({{ first.date_label }}) · {{ first.bench }} {{ pct(first.bench_ret) }}</span></div>{% endif %}
 </div>
 {% if d.podcasts %}<p class="muted">Nämnt i: {{ d.podcasts|join(' · ') }}</p>{% endif %}
 

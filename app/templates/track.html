@@ -1,40 +1,78 @@
 {% extends "base.html" %}
-{% from "macros.html" import avatar_box, section, podcast_select, conv, ret with context %}
+{% from "macros.html" import avatar_box, section, podcast_select, conv, ret, verdict with context %}
 {% block title %}Track record{% endblock %}
+{% macro call_table(rows) -%}
+<div class="panel">
+<table class="ctable">
+  <thead><tr><th>Bolag</th><th>Övertygelse</th><th>Podd</th><th>Datum</th><th class="num">Startkurs</th><th class="num">Slutkurs</th>
+    <th class="num">Utveckling</th><th class="num">Mot index</th><th class="num">Rätt?</th></tr></thead>
+  <tbody>
+  {% for c in rows %}
+  <tr onclick="location.href='{{ url_for('episode_page', episode_id=c.episode_id) }}'">
+    <td><span class="cell-name">{{ avatar_box(c.name, 'sm') }} <a href="{{ url_for('company_page', company_id=c.company_id) }}" onclick="event.stopPropagation()">{{ c.name }}</a>
+      {% if c.action %}<span class="act act-{{ c.action }}">{{ ACTION[c.action]|upper }}</span>{% endif %}</span></td>
+    <td>{{ conv(c.conviction) }}</td>
+    <td class="muted">{{ c.podcast }}{% if c.who %} · {{ c.who }}{% endif %}</td>
+    <td class="muted">{{ c.date_label }}</td>
+    <td class="num" title="{{ c.entry_label }}">{{ c.price_then|price }}</td>
+    <td class="num" title="{{ c.exit_label }}">{{ c.price_now|price }}{% if c.stopped %}<br><span class="muted small">avnoterad, mätt till {{ c.exit_label }}</span>{% endif %}</td>
+    <td class="num"{% if c.paid or index %} title="{% if c.paid %}Inklusive utdelning {{ c.paid|price }} per aktie. {% endif %}{% if index %}Omräknat till kronor.{% endif %}"{% endif %}>{% if c.warn %}<span class="warnmark" title="Kursen rörde sig {{ pct(c.jump, False) }} på en dag – kan vara en nyemission eller ett datafel hos Yahoo">⚠</span> {% endif %}{{ pct(c.ret) }}</td>
+    <td class="num" title="{{ c.bench }} {{ pct(c.bench_ret) }}">{{ verdict(c.excess, c.right) }}</td>
+    <td class="num">{% if c.right is none %}<span class="muted">–</span>{% elif c.right %}<span class="pos">✓</span>{% else %}<span class="neg">✗</span>{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{%- endmacro %}
+
 {% block content %}
 <div class="hero">
   <div>
     <h1>Track record</h1>
-    <p class="muted">Hur har aktierna gått sedan poddarna tyckte till? Jämfört med index
-      (OMXS30 för nordiska aktier, S&amp;P 500 för övriga). Passerande omnämnanden räknas inte.</p>
+    <p class="muted">Hur gick aktierna {{ 'under ' ~ HORIZONS[horizon] ~ ' efter att poddarna tyckte till' if horizon else 'från det att poddarna tyckte till fram till i dag' }}?
+      {% if index %}Jämfört med {{ INDICES[index].label }}. Aktiernas utdelningar är inräknade. Både aktier och index är omräknade till kronor med växelkursen för varje dag.
+      {% else %}Utdelningar är inräknade, både för aktien och för index (Stockholmsbörsen för nordiska aktier, S&amp;P 500 för övriga).{% endif %}
+      Positiv = betyg 4–5, negativ = betyg 1–2. En neutral åsikt (3) räknas bara om de köpt (positiv) eller sålt/blankat (negativ),
+      inte om de bara äger. Passerande omnämnanden räknas inte.</p>
   </div>
 </div>
 <form class="filters bar">
   {{ podcast_select(podcasts, podcast) }}
   <select name="days" onchange="this.form.submit()">
-    {% for dd, label in PERIODS %}<option value="{{ dd }}" {{ 'selected' if days == dd }}>{{ 'Omnämnanden: ' ~ label }}</option>{% endfor %}
+    {% for dd, label in TRACK_PERIODS %}<option value="{{ dd }}" {{ 'selected' if days == dd }}>{{ 'Åsikter från: ' ~ label }}</option>{% endfor %}
+  </select>
+  <select name="index" onchange="this.form.submit()">
+    <option value="">Jämför med: Automatiskt</option>
+    {% for k, i in INDICES.items() %}<option value="{{ k }}" {{ 'selected' if index == k }}>{{ 'Jämför med: ' ~ i.label }}</option>{% endfor %}
   </select>
   <select name="conv" onchange="this.form.submit()">
     <option value="">Alla övertygelser</option>
-    {% for k in [5, 4, 3, 2, 1] %}<option value="{{ k }}" {{ 'selected' if conv == k }}>{{ k }} – {{ CONV[k] }}</option>{% endfor %}
+    {% for k in [5, 4, 3, 2, 1] %}<option value="{{ k }}" {{ 'selected' if conviction == k }}>{{ k }} – {{ CONV[k] }}</option>{% endfor %}
+  </select>
+  <select name="horizon" onchange="this.form.submit()">
+    {% for h, label in HORIZONS.items() %}<option value="{{ h }}" {{ 'selected' if horizon == h }}>{{ 'Kursutveckling: ' ~ label ~ (' efter åsikten' if h) }}</option>{% endfor %}
   </select>
 </form>
+<p class="muted small">{% if horizon %}Bara åsikter som är minst {{ HORIZONS[horizon] }} gamla kan räknas. {{ d.waiting }} är nyare och väntar.
+  {% else %}Åsikterna har haft olika lång tid på sig. Vill du jämföra poddar är det rättvisast med en fast tid, till exempel 1 eller 3 månader efter åsikten.{% endif %}</p>
 
+{% if index and not INDICES[index].dividends %}<p class="notice">Det här indexet räknar inte med utdelningar, men det gör aktierna. Aktierna får därför en fördel i jämförelsen.</p>{% endif %}
 {% set t = d.total %}
 <div class="stats">
-  <div><b>{{ d.count }}</b><span>åsikter om bolag ({{ t.priced }} med kursdata)</span></div>
-  <div><b>{{ ret(t.bull.avg_excess) if t.bull.n else '–' }}</b><span>köpvärda (4–5) mot index, median · {{ t.bull.n }} st</span></div>
-  <div><b>{{ pct(t.bull.hit, False) if t.bull.n else '–' }}</b><span>av köpvärda slog index</span></div>
-  <div><b>{{ pct(t.bear.hit, False) if t.bear.n else '–' }}</b><span>av negativa (1–2) gick sämre än index · {{ t.bear.n }} st</span></div>
+  <div><b>{{ d.count }}</b><span>åsikter som räknas ({{ t.bull.n }} positiva, {{ t.bear.n }} negativa)</span></div>
+  <div><b>{{ ret(t.bull.avg_excess) if t.bull.n else '–' }}</b><span>positiva mot index, median</span></div>
+  <div><b>{{ pct(t.bull.hit, False) if t.bull.n else '–' }}</b><span>av positiva slog index</span></div>
+  <div><b>{{ pct(t.bear.hit, False) if t.bear.n else '–' }}</b><span>av negativa gick sämre än index</span></div>
 </div>
-{% if d.count and t.priced < d.count %}<p class="muted small">{% if d.unpriced %}{{ d.unpriced }} åsikter saknar kursdata (onoterade bolag, eller ingen kurs hittad – rätta under <a href="{{ url_for('symbols') }}">Bolag → Kurssymboler</a>). {% endif %}{% if d.too_new %}{{ d.too_new }} är för nya – ingen stängningskurs efter avsnittet än.{% endif %}</p>{% endif %}
-{% if not d.count %}<p class="notice">Inga åsikter med kursdata än. Kurser hämtas automatiskt efter analysen, eller kör <code>python -m app.prices</code>.</p>{% endif %}
+{% if d.unpriced or d.too_new %}<p class="muted small">{% if d.unpriced %}{{ d.unpriced }} åsikter saknar kurs (onoterade bolag, eller ingen pålitlig kurs{% if index %} eller växelkurs{% endif %} vid tillfället – rätta under <a href="{{ url_for('symbols') }}">Bolag → Kurssymboler</a>). {% endif %}{% if d.too_new %}{{ d.too_new }} är för nya – ingen senare stängningskurs än.{% endif %}</p>{% endif %}
+{% if not d.count %}<p class="notice">{% if horizon %}Inga åsikter i urvalet kan räknas {{ HORIZONS[horizon] }} efter åsikten{{ ', de är för nya' if d.waiting }}. <a href="{{ url_with(horizon=0) }}">Visa kursutvecklingen fram till i dag i stället</a>.{% else %}Inga åsikter med kursdata för det här urvalet. Kurser hämtas automatiskt efter analysen, eller kör <code>python -m app.prices</code>.{% endif %}</p>{% endif %}
 
 {% if d.podcasts %}
 {{ section("Per podd") }}
 <div class="panel">
 <table class="ctable">
-  <thead><tr><th>Podd</th><th class="num">Köpvärda</th><th class="num">Median</th><th class="num">Mot index</th><th class="num">Slog index</th>
+  <thead><tr><th>Podd</th><th class="num">Positiva</th><th class="num">Median</th><th class="num">Mot index</th><th class="num">Slog index</th>
     <th class="num">Negativa</th><th class="num">Mot index</th><th class="num">Rätt</th></tr></thead>
   <tbody>
   {% for p in d.podcasts %}
@@ -45,39 +83,47 @@
     <td class="num">{{ ret(p.bull.avg_excess) if p.bull.n else '–' }}</td>
     <td class="num">{{ pct(p.bull.hit, False) if p.bull.n else '–' }}</td>
     <td class="num">{{ p.bear.n }}</td>
-    <td class="num">{{ ret(p.bear.avg_excess) if p.bear.n else '–' }}</td>
+    <td class="num">{{ verdict(p.bear.avg_excess, p.bear.avg_excess < 0) if p.bear.n else '–' }}</td>
     <td class="num">{{ pct(p.bear.hit, False) if p.bear.n else '–' }}</td>
   </tr>
   {% endfor %}
   </tbody>
 </table>
 </div>
-<p class="muted small">Median i stället för snitt, så att en enskild krasch inte avgör. "Rätt" för negativa = andel som gick sämre än index.
-  Startkurs = första stängningskurs efter att avsnittet publicerades. Kort historik ger slumpmässiga siffror – det blir meningsfullt efter några månader.</p>
+<p class="muted small">Median i stället för snitt, så att en enskild krasch inte avgör. "Rätt" för negativa = andel som gick sämre än index;
+  där är minus mot index bra och visas grönt. Startkurs = första stängningskurs efter att avsnittet publicerades. Få åsikter ger slumpmässiga siffror.</p>
 {% endif %}
 
-{% if d.calls %}
-<div class="section-row">{{ section("Alla åsikter, bäst först") }}</div>
+{% if d.own|selectattr('n')|list %}
+{{ section("När de själva äger eller handlar") }}
 <div class="panel">
 <table class="ctable">
-  <thead><tr><th>Bolag</th><th>Övertygelse</th><th>Podd</th><th>Datum</th><th class="num">Kurs då</th><th class="num">Nu</th>
-    <th class="num">Sedan dess</th><th class="num">Mot index</th></tr></thead>
+  <thead><tr><th>Agerande</th><th class="num">Antal</th><th class="num">Median</th><th class="num">Mot index</th><th class="num">Slog index</th></tr></thead>
   <tbody>
-  {% for c in d.calls %}
-  <tr onclick="location.href='{{ url_for('episode_page', episode_id=c.episode_id) }}'">
-    <td><span class="cell-name">{{ avatar_box(c.name, 'sm') }} <a href="{{ url_for('company_page', company_id=c.company_id) }}" onclick="event.stopPropagation()">{{ c.name }}</a>
-      {% if c.action %}<span class="act act-{{ c.action }}">{{ ACTION[c.action]|upper }}</span>{% endif %}</span></td>
-    <td>{{ conv(c.conviction) }}</td>
-    <td class="muted">{{ c.podcast }}{% if c.who %} · {{ c.who }}{% endif %}</td>
-    <td class="muted">{{ c.date_label }}</td>
-    <td class="num">{{ '%.2f'|format(c.price_then) }}</td>
-    <td class="num">{{ '%.2f'|format(c.price_now) }}</td>
-    <td class="num">{% if c.warn %}<span class="warnmark" title="Kursen rörde sig {{ pct(c.jump, False) }} på en dag – kan vara en nyemission eller ett datafel hos Yahoo">⚠</span> {% endif %}{{ ret(c.ret) }}</td>
-    <td class="num" title="{{ c.bench }} {{ pct(c.bench_ret) }}">{{ ret(c.excess) }}</td>
+  {% for o in d.own %}
+  <tr class="static">
+    <td><span class="act act-{{ o.action }}">{{ ACTION[o.action]|upper }}</span></td>
+    <td class="num">{{ o.n }}</td>
+    <td class="num">{{ pct(o.avg_ret) if o.n else '–' }}</td>
+    <td class="num">{{ verdict(o.avg_excess, (o.avg_excess > 0) == o.up) if o.n else '–' }}</td>
+    <td class="num">{{ pct(o.hit if o.up else o.beat, False) if o.n else '–' }}</td>
   </tr>
   {% endfor %}
   </tbody>
 </table>
 </div>
+<p class="muted small">Oavsett betyg, även neutrala. Tabellen är en egen mätning och ingår inte i träffsäkerheten ovan. För sålda aktier är det rätt om de gick sämre än index.</p>
+{% endif %}
+
+{% if d.calls %}
+<div class="section-row">{{ section("Neutrala åsikter (räknas bara om de köpt eller sålt)" if conviction == 3 else "Alla åsikter, mest rätt först") }}</div>
+{{ call_table(d.calls) }}
+{% endif %}
+
+{% if d.bid_calls %}
+<div class="section-row">{{ section("Budcase") }}</div>
+<p class="muted small">{{ d.bid_calls|length }} {{ 'åsikt' if d.bid_calls|length == 1 else 'åsikter' }}, median {{ pct(d.bid_ret) }} och {{ pct(d.bid_excess) }} mot index.
+  De gavs efter att ett bud på bolaget hade kommit. Då avgör affären kursen, inte om bolaget är bra, så de räknas inte i siffrorna ovan. Buden finns under <a href="{{ url_for('bids') }}">Bolag → Bud</a>.</p>
+{{ call_table(d.bid_calls) }}
 {% endif %}
 {% endblock %}

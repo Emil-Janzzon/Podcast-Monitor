@@ -5,6 +5,8 @@ import re
 import sqlite3
 from datetime import date, datetime, timedelta
 
+from .indices import INDICES, NORDIC, NORDIC_SUFFIXES, OTHER, fx_symbol, index_for
+
 MONTHS = ["jan.", "feb.", "mars", "apr.", "maj", "juni", "juli", "aug.", "sep.", "okt.", "nov.", "dec."]
 SENT_LABEL = {"positive": "Positiv", "negative": "Negativ", "neutral": "Neutral", "mixed": "Blandad"}
 ACTION_LABEL = {"bought": "Köpt", "sold": "Sålt", "owns": "Äger", "short": "Blankar"}
@@ -12,7 +14,6 @@ TYPE_LABEL = {"aktiesnack": "Aktiesnack", "intervju": "Intervju", "tema": "Tema"
 CONV_LABEL = {1: "Mycket negativ", 2: "Skeptisk", 3: "Neutral", 4: "Positiv", 5: "Stark köpvilja"}
 SENT_CONVICTION = {"positive": 4, "negative": 2, "neutral": 3, "mixed": 3}
 NO_SYMBOL = "-"
-NORDIC_SUFFIXES = (".ST", ".OL", ".CO", ".HE")
 
 
 # ---------------------------------------------------------------- helpers
@@ -371,10 +372,11 @@ def opinion_history(conn, company, mentions):
             (sym, x0.isoformat(), x1.isoformat()))]
         pts = [(d, c) for d, c in pts if d and c]
         if len(pts) >= 2:
+            paid = PriceBook(conn, {sym}).payouts(sym, pts[0][0].isoformat(), pts[-1][0].isoformat())
             lo, hi = min(c for _, c in pts), max(c for _, c in pts)
             price = {"symbol": sym, "lo": lo, "hi": hi, "first": pts[0], "last": pts[-1],
                      "first_label": sv_date(pts[0][0]), "last_label": sv_date(pts[-1][0]),
-                     "change": pts[-1][1] / pts[0][1] - 1,
+                     "change": (pts[-1][1] + paid) / pts[0][1] - 1,      # payouts included
                      "line": [(x(d), (c - lo) / (hi - lo) if hi > lo else 0.5) for d, c in pts]}
 
     all_real = [m for m in mentions if m["importance"] >= 2] or mentions
@@ -475,20 +477,13 @@ def _has_prices(conn):
     return "prices" in have and "yahoo_symbol" in columns(conn, "companies")
 
 
-def benchmark_for(symbol):
-    return "^OMX" if symbol and symbol.endswith(NORDIC_SUFFIXES) else "^GSPC"
-
-
-BENCH_LABEL = {"^OMX": "OMXS30", "^GSPC": "S&P 500"}
-
-
 class PriceBook:
-    """Closing prices per symbol, with 'first close on or after a day' lookups."""
+    """Closing prices and payouts per symbol, with lookups by day."""
 
     def __init__(self, conn, symbols):
         from bisect import bisect_left
         self._bisect = bisect_left
-        self.data = {}
+        self.data, self.paid = {}, {}
         symbols = {s for s in symbols if s and s != NO_SYMBOL}
         if not symbols:
             return
@@ -498,6 +493,43 @@ class PriceBook:
             days, closes = self.data.setdefault(sym, ([], []))
             days.append(day)
             closes.append(close)
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'corporate_actions'").fetchone():
+            for sym, day, amount, kind in conn.execute(
+                    f"SELECT symbol, day, amount, kind FROM corporate_actions WHERE kind IN ('dividend', 'spinoff') "
+                    f"AND symbol IN ({q})", list(symbols)):
+                if kind == "dividend" or self._fell(sym, day):
+                    self.paid.setdefault(sym, []).append((day, amount))
+
+    def _fell(self, sym, day):
+        """Is the drop from a spin-off in the prices? If Yahoo has recalculated the older
+        closes it is not, and adding the spin-off would count it twice."""
+        days, closes = self.data.get(sym, ([], []))
+        i = self._bisect(days, day)
+        return 0 < i < len(days) and closes[i] / closes[i - 1] - 1 < -SPINOFF_DROP
+
+    def payouts(self, sym, after, until, rate=lambda day: 1):
+        """Dividends and spin-offs per share with after < day <= until."""
+        return sum(a * rate(d) for d, a in self.paid.get(sym, ()) if after < d <= until)
+
+    def rate(self, currency, day):
+        """SEK per unit of a currency on a day (or the last one before it). Raises LookupError
+        if unknown: better no figure than a wrong one."""
+        if not currency:
+            raise LookupError("unknown currency")
+        fx = fx_symbol(currency)
+        if not fx:
+            return 1.0
+        found, rate = self.on_or_before(fx, day)
+        if not found or found < _plus(day, -MAX_RATE_AGE):
+            raise LookupError(f"no {fx} on {day}")
+        return rate
+
+    def on_or_before(self, sym, day):
+        if sym not in self.data or not day:
+            return None, None
+        days, closes = self.data[sym]
+        i = self._bisect(days, day + "~") - 1       # '~' sorts after the day itself
+        return (days[i], closes[i]) if i >= 0 else (None, None)
 
     def on_or_after(self, sym, day):
         if sym not in self.data or not day:
@@ -511,19 +543,26 @@ class PriceBook:
             return None, None
         return self.data[sym][0][-1], self.data[sym][1][-1]
 
-    def biggest_jump(self, sym, day_from):
-        """Largest single-day move (as a fraction) from `day_from` to now."""
+    def biggest_jump(self, sym, day_from, day_to):
+        """Largest single-day move (as a fraction) between two days, payouts included."""
         if sym not in self.data or not day_from:
             return 0.0
         days, closes = self.data[sym]
-        i = self._bisect(days, day_from)
-        return max((abs(b / a - 1) for a, b in zip(closes[i:], closes[i + 1:]) if a), default=0.0)
+        i, j = self._bisect(days, day_from), self._bisect(days, day_to + "~")
+        return max((abs((closes[k] + self.payouts(sym, days[k - 1], days[k])) / closes[k - 1] - 1)
+                    for k in range(i + 1, j) if closes[k - 1]), default=0.0)
 
 
 # Approximate closing time (UTC) per market. An episode published after the close
 # could only be acted on at the next session, so its entry price is the next close.
 CLOSE_UTC = {"nordic": 15.5, "europe": 15.5, "us": 20.0}
 JUMP_WARNING = 0.40
+SPINOFF_DROP = 0.40
+MAX_RATE_AGE = 7         # an exchange rate may be this many days old
+MAX_ENTRY_GAP = 5        # calendar days from the opinion to the first close
+MIN_PRICE = 0.001        # below this a "price" is a placeholder, not a trade
+HORIZONS = {0: "Fram till i dag", 30: "1 månad", 91: "3 månader", 182: "6 månader", 365: "12 månader"}
+STALE_DAYS = 10          # last close this much older than the index: no longer traded
 
 
 def entry_day(published_at, symbol):
@@ -540,17 +579,92 @@ def entry_day(published_at, symbol):
     return (dt.date() + timedelta(days=1 if after_close else 0)).isoformat()
 
 
-def _ret(book, sym, day):
-    """Return since `day` (first close on/after it) to the latest close."""
+def _plus(day, n):
+    return (date.fromisoformat(day) + timedelta(days=n)).isoformat()
+
+
+def measure(book, sym, bench, day, horizon=0, currencies=None):
+    """How a share did from `day` (the first close on/after it) and `horizon` days on, or
+    to the latest close if 0. Payouts count; the index is measured over the same days.
+
+    status: ok / missing (no usable price) / waiting (horizon not reached) / new (no later
+    close yet). `stopped`: the share is no longer traded, so both it and the index are
+    measured to its last trading day.
+
+    `currencies` (of the share and of the index): count both in SEK, payouts at the rate of
+    the day they were paid. Without it each is measured in its own currency.
+    """
+    out = dict.fromkeys(("ret", "bench_ret", "excess", "price_then", "price_now", "entry_day",
+                         "exit_day", "stopped"))
+    out.update(status="missing", paid=0.0, jump=0.0)
+    today = book.latest(bench)[0]
+    if not sym or not day or not today or not book.latest(sym)[0]:
+        return out
     d0, p0 = book.on_or_after(sym, day)
-    d1, p1 = book.latest(sym)
-    if not p0 or not p1 or d1 <= d0:
-        return None, d0, p0, p1
-    return p1 / p0 - 1, d0, p0, p1
+    pending = "waiting" if horizon else "new"
+    if not d0:
+        out["status"] = pending if today <= _plus(day, MAX_ENTRY_GAP) else "missing"
+        return out
+    if d0 > _plus(day, MAX_ENTRY_GAP) or p0 < MIN_PRICE:
+        return out
+    out.update(price_then=p0, entry_day=d0)
+    last, last_close = book.latest(sym)
+    target = _plus(day, horizon) if horizon else today
+    if target > max(today, last):
+        out["status"] = pending
+        return out
+    stopped = last < target and last < _plus(today, -STALE_DAYS)
+    if stopped or not horizon:
+        d1, p1 = last, last_close
+    else:
+        d1, p1 = book.on_or_after(sym, target)
+    if not d1 or d1 <= d0:
+        out["status"] = "missing" if stopped else pending       # stopped: there will be no later close
+        return out
+    b0, b1 = book.on_or_before(bench, d0)[1], book.on_or_before(bench, d1)[1]
+    paid = book.payouts(sym, d0, d1)
+    ret = (p1 + paid) / p0 - 1
+    bret = b1 / b0 - 1 if b0 and b1 else None
+    if currencies:
+        share, index = currencies
+        try:
+            in_sek = book.payouts(sym, d0, d1, lambda d: book.rate(share, d))
+            ret = (p1 * book.rate(share, d1) + in_sek) / (p0 * book.rate(share, d0)) - 1
+            if bret is not None:
+                bret = (1 + bret) * book.rate(index, d1) / book.rate(index, d0) - 1
+        except LookupError:
+            return out
+    out.update(status="ok", ret=ret, bench_ret=bret, excess=ret - bret if bret is not None else None,
+               price_now=p1, exit_day=d1, stopped=d1 if stopped else None, paid=paid,
+               jump=book.biggest_jump(sym, d0, d1))
+    return out
 
 
-def calls(conn, days=None, podcast_id=None, min_importance=2, company_id=None):
-    """Every opinion on a listed company, with how the stock has done since."""
+def direction(conviction, action):
+    """+1 = a positive opinion, -1 = negative, 0 = not counted. The conviction decides; for
+    a neutral 3 what they did does (just owning the share is not an opinion)."""
+    if conviction != 3:
+        return 1 if conviction > 3 else -1
+    return {"bought": 1, "sold": -1, "short": -1}.get(action, 0)
+
+
+def confirmed_bids(conn):
+    """{company_id: [(first day, end day or None)]}"""
+    out = {}
+    if columns(conn, "bids"):
+        for cid, day, end in conn.execute("SELECT company_id, bid_day, end_day FROM bids WHERE status = 'confirmed'"):
+            out.setdefault(cid, []).append((day, end))
+    return out
+
+
+def calls(conn, days=None, podcast_id=None, min_importance=2, company_id=None, horizon=0,
+          index=None):
+    """Every opinion on a listed company, with how the stock did over the following
+    `horizon` days (0 = until now).
+
+    index: a key in INDICES compares every share with that one, counted in SEK. Otherwise
+    Nordic shares get the Nordic index and the rest the S&P 500, in local currency."""
+    chosen = INDICES.get(index)
     if not _has_prices(conn):
         return []
     w, p = _where(podcast_id, days)
@@ -561,7 +675,7 @@ def calls(conn, days=None, podcast_id=None, min_importance=2, company_id=None):
         w.append("COALESCE(m.importance, 2) >= ?")
         p.append(min_importance)
     rows = conn.execute(f"""
-        SELECT m.company_id, c.name, c.ticker, c.yahoo_symbol, {_conv_sql(conn)} AS conviction,
+        SELECT m.company_id, c.name, c.ticker, c.exchange, c.yahoo_symbol, {_conv_sql(conn)} AS conviction,
                m.sentiment, m.action, m.notes_json, e.id AS episode_id, e.title, e.published_at,
                pd.id AS podcast_id, pd.name AS podcast
         FROM episode_company_mentions m
@@ -570,28 +684,35 @@ def calls(conn, days=None, podcast_id=None, min_importance=2, company_id=None):
         JOIN podcasts pd ON pd.id = e.podcast_id
         {"WHERE " + " AND ".join(w) if w else ""}
         ORDER BY e.published_at DESC""", p).fetchall()
-    syms = {r["yahoo_symbol"] for r in rows}
-    book = PriceBook(conn, syms | {benchmark_for(s) for s in syms})
+    syms = {r["yahoo_symbol"] for r in rows} | ({chosen.symbol} if chosen else {NORDIC.symbol, OTHER.symbol})
+    currency = {}
+    if chosen and columns(conn, "symbol_currencies"):
+        currency = {s: c for s, c in conn.execute("SELECT symbol, currency FROM symbol_currencies") if s in syms}
+        syms |= {fx_symbol(c) for c in (*currency.values(), chosen.currency)} - {None}
+    book, bids = PriceBook(conn, syms), confirmed_bids(conn)
     out = []
     for r in rows:
         day = str(r["published_at"] or "")[:10]
         sym = r["yahoo_symbol"] if r["yahoo_symbol"] != NO_SYMBOL else None
-        ret, d0, p0, p1 = _ret(book, sym, entry_day(r["published_at"], sym)) if sym else (None,) * 4
-        bench = benchmark_for(sym)
-        bret = _ret(book, bench, d0)[0] if ret is not None else None
-        jump = book.biggest_jump(sym, d0) if ret is not None else 0.0
+        bench = chosen or index_for(sym, r["exchange"])
+        start = entry_day(r["published_at"], sym) if sym else None
+        m = measure(book, sym, bench.symbol, start, horizon,
+                    (currency.get(sym), bench.currency) if chosen else None)
+        conviction, ex = int(r["conviction"]), m["excess"]
+        way = direction(conviction, r["action"])
+        # entry price from after the bid: a bet on the deal, not an opinion on the company
+        bought = m["entry_day"] or start or day
+        bid_case = any(b <= bought and (not end or bought < end) for b, end in bids.get(r["company_id"], ()))
+        right = None if ex is None or not way else ex * way > 0
         notes = loads(r["notes_json"], {}) or {}
         out.append({
             "company_id": r["company_id"], "name": r["name"], "ticker": r["ticker"], "symbol": sym,
-            "conviction": int(r["conviction"]), "sentiment": r["sentiment"],
+            "conviction": conviction, "sentiment": r["sentiment"],
             "action": r["action"] if r["action"] in ACTION_LABEL else None, "who": notes.get("who"),
             "episode_id": r["episode_id"], "episode_title": r["title"], "podcast_id": r["podcast_id"],
             "podcast": r["podcast"], "date_label": sv_date(r["published_at"]), "day": day,
-            "price_then": p0, "price_now": p1, "ret": ret, "bench": BENCH_LABEL.get(bench, bench),
-            "bench_ret": bret, "excess": (ret - bret) if ret is not None and bret is not None else None,
-            "days_held": (date.today() - to_date(d0)).days if d0 else None,
-            "entry_day": d0, "jump": jump, "warn": jump >= JUMP_WARNING,
-            "too_new": bool(sym) and ret is None and book.latest(sym)[1] is not None,
+            **m, "bench": bench.label, "direction": way, "right": right, "bid_case": bid_case, "warn": m["jump"] >= JUMP_WARNING,
+            "entry_label": sv_date(m["entry_day"]), "exit_label": sv_date(m["exit_day"]),
         })
     return out
 
@@ -602,37 +723,54 @@ def _median(xs):
     return None if not n else (xs[n // 2] if n % 2 else (xs[n // 2 - 1] + xs[n // 2]) / 2)
 
 
+def _stats(cs, way):
+    """`way`: +1 if beating the index is right, -1 if lagging it is. Medians: one rights-issue crash (-80 %) must not decide a podcast's record."""
+    cs = [c for c in cs if c["excess"] is not None]
+    if not cs:
+        return {"n": 0}
+    return {"n": len(cs), "avg_ret": _median([c["ret"] for c in cs]),
+            "avg_excess": _median([c["excess"] for c in cs]),
+            "beat": sum(c["excess"] > 0 for c in cs) / len(cs),
+            "hit": sum(c["excess"] * way > 0 for c in cs) / len(cs)}
+
+
 def _score(group):
-    """Summary of a set of calls: bullish calls should beat the index, bearish ones lag it."""
-    def stats(cs, want_up):
-        cs = [c for c in cs if c["excess"] is not None]
-        if not cs:
-            return {"n": 0}
-        hits = sum((c["excess"] > 0) == want_up for c in cs)
-        # medians: one rights-issue crash (-80 %) must not decide a podcast's record
-        return {"n": len(cs), "avg_ret": _median([c["ret"] for c in cs]),
-                "avg_excess": _median([c["excess"] for c in cs]),
-                "mean_excess": sum(c["excess"] for c in cs) / len(cs), "hit": hits / len(cs),
-                "warn": sum(c["warn"] for c in cs)}
-    return {"bull": stats([c for c in group if c["conviction"] >= 4], True),
-            "bear": stats([c for c in group if c["conviction"] <= 2], False),
-            "all": len(group), "priced": sum(c["ret"] is not None for c in group)}
+    """Summary of a set of calls: positive ones should beat the index, negative ones lag it."""
+    return {"bull": _stats([c for c in group if c["direction"] > 0], 1),
+            "bear": _stats([c for c in group if c["direction"] < 0], -1)}
 
 
-def track_record(conn, days=None, podcast_id=None, conviction=None):
-    cs = calls(conn, days, podcast_id)
+def track_record(conn, days=None, podcast_id=None, conviction=None, horizon=0,
+                 index=None):
+    cs = calls(conn, days, podcast_id, horizon=horizon, index=index)
+    after_bid, cs = [c for c in cs if c["bid_case"]], [c for c in cs if not c["bid_case"]]
+    views = [c for c in cs if c["direction"]]
     by_pod = {}
-    for c in cs:
+    for c in views:
         by_pod.setdefault(c["podcast"], []).append(c)
-    pods = sorted(({"podcast": k, "id": v[0]["podcast_id"], **_score(v)} for k, v in by_pod.items()),
-                  key=lambda r: -(r["bull"].get("avg_excess") or -9))
-    shown = [c for c in cs if c["ret"] is not None]
-    if conviction:
-        shown = [c for c in shown if c["conviction"] == conviction]
-    shown.sort(key=lambda c: -(c["excess"] if c["excess"] is not None else c["ret"]))
-    return {"total": _score(cs), "podcasts": pods, "calls": shown,
-            "unpriced": sum(c["ret"] is None and not c["too_new"] for c in cs),
-            "too_new": sum(c["too_new"] for c in cs), "count": len(cs)}
+    pods = [{"podcast": k, "id": v[0]["podcast_id"], **_score(v)} for k, v in by_pod.items()]
+    pods = [p for p in pods if p["bull"]["n"] or p["bear"]["n"]]
+    pods.sort(key=lambda p: -p["bull"]["avg_excess"] if p["bull"]["n"] else 9)
+
+    def listed(group):
+        group = [c for c in group if c["excess"] is not None and (c["direction"] or conviction == 3)
+                 and (not conviction or c["conviction"] == conviction)]
+        # most right first: a negative opinion is right when the share lags the index
+        return sorted(group, key=lambda c: -c["excess"] * (c["direction"] or 1))
+
+    bid_calls = listed(after_bid)
+    # what they do with their own money, whatever they say about the share
+    own = [{"action": a, "up": a != "sold",
+            **_stats([c for c in cs if c["action"] == a], -1 if a == "sold" else 1)}
+           for a in ("owns", "bought", "sold")]
+    total = _score(views)
+    status = [c["status"] for c in views]
+    return {"total": total, "podcasts": pods, "calls": listed(cs), "own": own,
+            "bid_calls": bid_calls, "bid_excess": _median([c["excess"] for c in bid_calls]),
+            "bid_ret": _median([c["ret"] for c in bid_calls]),
+            "count": total["bull"]["n"] + total["bear"]["n"], "all": len(views),
+            "waiting": status.count("waiting"), "too_new": status.count("new"),
+            "unpriced": status.count("missing")}
 
 
 def company_price(conn, company):
@@ -818,6 +956,41 @@ def symbol_review(conn):
         "unlisted": [d for d in out if not d["suggestions"] and d["listed"] == 0],
         "pending": sum(len(d["suggestions"]) for d in out),
     }
+
+
+def bid_review(conn):
+    """Suspected, confirmed and rejected takeover bids, with prices and what the podcasts said."""
+    from app.bids import bid_talk
+    out = {"suspected": [], "confirmed": [], "rejected": []}
+    if not columns(conn, "bids"):
+        return out
+    rows = [dict(r) for r in conn.execute("""SELECT b.*, c.name, c.yahoo_symbol FROM bids b
+        JOIN companies c ON c.id = b.company_id ORDER BY b.bid_day DESC, c.name""")]
+    book = PriceBook(conn, {r["yahoo_symbol"] for r in rows})
+    for r in rows:
+        sym = r["symbol"] = r["yahoo_symbol"] if r["yahoo_symbol"] != NO_SYMBOL else None
+        day, after = book.on_or_after(sym, r["bid_day"])
+        prev, before = book.on_or_before(sym, _plus(day, -1)) if day else (None, None)
+        last, latest = book.latest(sym)
+        r.update(before=before, before_label=sv_date(prev), after=after, after_label=sv_date(day),
+                 jump=after / before - 1 if after and before else None, latest=latest, latest_label=sv_date(last))
+        r["talk"], r["n_before"], r["n_after"] = [], 0, 0
+        for m in conn.execute("""SELECT e.published_at, p.name AS podcast, m.notes_json, m.importance
+                FROM episode_company_mentions m JOIN episodes e ON e.id = m.episode_id
+                JOIN podcasts p ON p.id = e.podcast_id WHERE m.company_id = ? ORDER BY e.published_at""",
+                              (r["company_id"],)):
+            start = entry_day(m["published_at"], sym or "")
+            if (m["importance"] or 2) >= 2:
+                r["n_after" if start >= r["bid_day"] else "n_before"] += 1
+            text = bid_talk(m["notes_json"])
+            if text and len(r["talk"]) < 3 and start >= _plus(r["bid_day"], -10):
+                r["talk"].append({"podcast": m["podcast"], "date_label": sv_date(m["published_at"]),
+                                  "text": " ".join(text[:2])})
+        out[r["status"]].append(r)
+    # the ones checked against a source first, the unlikely ones last
+    out["suspected"].sort(key=lambda r: {"Kontrollerat bud": 0, "Troligen inget bud": 2}.get(
+        (r["note"] or "").split(":")[0], 1))
+    return out
 
 
 # ---------------------------------------------------------------- weekly briefs

@@ -102,6 +102,25 @@ class Price(Base):
     __table_args__ = (UniqueConstraint("symbol", "day", name="uq_price_day"),)
 
 
+class CorporateAction(Base):
+    """Money paid out per share (dividends, spin-offs), and the splits already accounted for."""
+    __tablename__ = "corporate_actions"
+    id = Column(Integer, primary_key=True)
+    symbol = Column(String, nullable=False, index=True)
+    day = Column(String, nullable=False)           # ex-date, YYYY-MM-DD
+    kind = Column(String, nullable=False)          # dividend / spinoff / split
+    amount = Column(Float, nullable=False)         # per share; for a split new shares per old
+    source = Column(String, nullable=False)        # yahoo / manual
+    __table_args__ = (UniqueConstraint("symbol", "day", "kind", name="uq_action"),)
+
+
+class SymbolCurrency(Base):
+    """The currency Yahoo quotes a symbol in (GBp = pence)."""
+    __tablename__ = "symbol_currencies"
+    symbol = Column(String, primary_key=True)
+    currency = Column(String, nullable=False)
+
+
 class Ticker(Base):
     """Reference list of listed companies (FinanceDatabase + Nasdaq Trader), Yahoo symbols."""
     __tablename__ = "tickers"
@@ -127,6 +146,22 @@ class SymbolSuggestion(Base):
     status = Column(String, default="pending")      # pending / accepted / rejected
     created_at = Column(DateTime, default=utcnow)
     __table_args__ = (UniqueConstraint("company_id", "symbol", name="uq_suggestion"),)
+
+
+class Bid(Base):
+    """A takeover bid. Only confirmed ones count in the track record."""
+    __tablename__ = "bids"
+    id = Column(Integer, primary_key=True)
+    company_id = Column(Integer, ForeignKey("companies.id"), index=True, nullable=False)
+    bid_day = Column(String, nullable=False)       # first trading day with the bid in the price, YYYY-MM-DD
+    end_day = Column(String, nullable=True)        # the day it was withdrawn or failed, if it was
+    bid_price = Column(Float, nullable=True)
+    status = Column(String, default="suspected", nullable=False)    # suspected / confirmed / rejected
+    source = Column(String, nullable=True)         # URL or text
+    note = Column(Text, nullable=True)             # why it was suggested
+    found_day = Column(String, nullable=True)      # the jump that was found, even if bid_day is changed
+    created_at = Column(DateTime, default=utcnow)
+    __table_args__ = (UniqueConstraint("company_id", "bid_day", name="uq_bid"),)
 
 
 class WeeklyBrief(Base):

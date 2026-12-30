@@ -116,6 +116,8 @@ def merge(db, keep, drop):
         keep.listed = drop.listed
     if getattr(keep, "yahoo_symbol", None) is None and getattr(drop, "yahoo_symbol", None):
         keep.yahoo_symbol = drop.yahoo_symbol
+    from .bids import move_bids
+    move_bids(db, keep.id, drop.id)
     db.flush()
     db.delete(drop)
     db.flush()

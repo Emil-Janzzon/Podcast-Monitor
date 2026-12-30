@@ -2,27 +2,41 @@
 
   python -m app.prices            find symbols for new companies + update prices
   python -m app.prices --recheck  look up symbols again for companies where none was found
+  python -m app.prices --refetch  fetch every price and dividend again from the first mention
 
 Each company gets a Yahoo symbol (FLAT B on Nasdaq Stockholm -> FLAT-B.ST). A
 symbol is only accepted if Yahoo's company name matches ours, so a wrong guess
 can't produce a fake track record. Fix one by hand with
   python -m app.prices --set COMPANY_ID SYMBOL
+Shares Yahoo lacks (.NGM) are read from data/manual_prices.csv instead (see README).
 """
 import argparse
+import csv
 import re
 import time
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 
 import httpx
 from sqlalchemy import func
 
 from .companies import base_ticker, norm_name, _fold
-from .db import SessionLocal, init_db, Company, EpisodeCompanyMention, Episode, Price, utcnow
+from .db import SessionLocal, init_db, Company, EpisodeCompanyMention, Episode, Price, CorporateAction, SymbolCurrency, utcnow
+from .indices import INDICES, NORDIC_SUFFIXES, fx_symbol
 
 CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{}"
 HEADERS = {"User-Agent": "Mozilla/5.0"}
-BENCHMARKS = {"nordic": "^OMX", "other": "^GSPC"}   # OMXS30 and S&P 500
-NORDIC_SUFFIXES = (".ST", ".OL", ".CO", ".HE")
+MANUAL_PRICES = Path(__file__).resolve().parent.parent / "data" / "manual_prices.csv"      # not in git
+# Payouts Yahoo does not report. Volati handed out one Salix share per share, worth
+# 62.00 at Salix's first close; Yahoo lowers the price from 8 June (ex-date 10 June).
+MANUAL_ACTIONS = [("VOLO.ST", "2026-06-08", "spinoff", 62.00)]
+# Broken series at Yahoo: Nordic Paper (one day only), 2020 Bulkers (another company's prices)
+UNRELIABLE = {"NPH.F", "2020.OL"}
+# First day to trust: SubGen stands still at 12.30 for months and is at 0.10 the day after
+RELIABLE_FROM = {"SUBGEN.ST": "2026-04-14"}
+# Last day of trading, where Yahoo repeats the last close afterwards: Norse Atlantic went
+# bankrupt on 30 Nov 2026 and was suspended the next day
+RELIABLE_UNTIL = {"NORSE.OL": "2026-11-30"}
 NONE = "-"   # stored when no symbol could be found
 RECHECK_DAYS = 14
 
@@ -39,10 +53,6 @@ EXCHANGE_SUFFIX = [
     (("nyse", "nasdaq", "amex", "otc", "usa", "us"), ""),
 ]
 CRYPTO = {"BTC", "ETH", "SOL", "XRP", "ADA", "DOGE"}
-
-
-def benchmark_for(symbol):
-    return BENCHMARKS["nordic"] if symbol and symbol.endswith(NORDIC_SUFFIXES) else BENCHMARKS["other"]
 
 
 def _suffix_for(exchange):
@@ -96,9 +106,30 @@ def is_bond(yahoo_name):
     return bool(yahoo_name and _BOND.search(yahoo_name))
 
 
+def manual_prices():
+    """{symbol: [(YYYY-MM-DD, close), ...]} from data/manual_prices.csv, empty if there is no such file."""
+    out = {}
+    if MANUAL_PRICES.exists():
+        with open(MANUAL_PRICES, encoding="utf-8-sig", newline="") as f:
+            for r in csv.DictReader(f):
+                out.setdefault(r["symbol"], []).append((r["day"], float(r["close"])))
+    return {s: sorted(rows) for s, rows in out.items()}
+
+
 def fetch_chart(symbol, start=None):
-    """(meta, [(YYYY-MM-DD, close), ...]) or (None, []) if Yahoo has nothing."""
-    params = {"interval": "1d"}
+    """(meta, [(YYYY-MM-DD, close), ...]) or (None, []) if there is nothing."""
+    return fetch_history(symbol, start)[:2]
+
+
+def fetch_history(symbol, start=None):
+    """Like fetch_chart, plus {"dividend": [(day, amount)], "split": [(day, new per old)]}."""
+    none = None, [], {"dividend": [], "split": []}
+    if symbol in UNRELIABLE:
+        return none
+    if symbol.endswith(".NGM"):
+        rows = manual_prices().get(symbol)
+        return ({"longName": symbol, "currency": "SEK"}, rows, none[2]) if rows else none
+    params = {"interval": "1d", "events": "div,splits"}
     if start:
         params["period1"] = int(datetime.combine(start, datetime.min.time(), tzinfo=timezone.utc).timestamp())
         params["period2"] = int(time.time()) + 86400
@@ -107,18 +138,29 @@ def fetch_chart(symbol, start=None):
     try:
         r = httpx.get(CHART_URL.format(symbol), params=params, headers=HEADERS, timeout=20)
         if r.status_code != 200:
-            return None, []
+            return none
         res = (r.json().get("chart") or {}).get("result") or []
     except (httpx.HTTPError, ValueError):
-        return None, []
+        return none
     if not res:
-        return None, []
+        return none
     res = res[0]
     stamps = res.get("timestamp") or []
     closes = ((res.get("indicators") or {}).get("quote") or [{}])[0].get("close") or []
-    rows = [(datetime.fromtimestamp(ts, tz=timezone.utc).date().isoformat(), float(c))
-            for ts, c in zip(stamps, closes) if c is not None]
-    return res.get("meta") or {}, rows
+    def day(ts):
+        return datetime.fromtimestamp(int(ts), tz=timezone.utc).date().isoformat()
+
+    if symbol.endswith("=X"):       # a currency day starts at midnight in London, 23 UTC in summer
+        stamps = [ts + 3600 for ts in stamps]
+    rows = [(day(ts), float(c)) for ts, c in zip(stamps, closes)
+            if c is not None and RELIABLE_FROM.get(symbol, "") <= day(ts) <= RELIABLE_UNTIL.get(symbol, "9999")]
+    rows = sorted(dict(rows).items())
+    events = res.get("events") or {}
+    return res.get("meta") or {}, rows, {
+        "dividend": sorted((day(e["date"]), float(e["amount"])) for e in (events.get("dividends") or {}).values()
+                           if e.get("amount")),
+        "split": sorted((day(e["date"]), e["numerator"] / e["denominator"])
+                        for e in (events.get("splits") or {}).values() if e.get("numerator") and e.get("denominator"))}
 
 
 def name_matches(company, meta, aliases=()):
@@ -346,8 +388,81 @@ def _store(db, symbol, rows):
             db.add(Price(symbol=symbol, day=day, close=close))
 
 
-def update_prices(recheck=False, verbose=True, only=None):
-    """Resolve symbols and top up prices. `only`: just fetch prices for these symbols."""
+def _believable(rows, day, amount):
+    """A payout of more than 15 % must show up as a fall in the price. Yahoo gives some
+    dividends ten times too large (Lärkberget: 2.00 on a 2.40 share that barely moved)."""
+    before = [c for d, c in rows if d < day]
+    after = [c for d, c in rows if d >= day]
+    if not before or not after or amount <= 0.15 * before[-1]:
+        return True
+    return before[-1] - after[0] >= amount / 2
+
+
+def _store_actions(db, symbol, rows, events):
+    """Save dividends and splits. Rows entered by hand are never touched, and a dividend
+    within a few days of one is taken to be the same payout."""
+    have = {(a.day, a.kind): a for a in db.query(CorporateAction).filter_by(symbol=symbol)}
+    manual = [date.fromisoformat(a.day) for a in have.values() if a.source == "manual"]
+    for kind in ("dividend", "split"):
+        for day, amount in events[kind]:
+            if kind == "dividend":
+                if any(abs((date.fromisoformat(day) - m).days) <= 5 for m in manual):
+                    continue
+                if not _believable(rows, day, amount):
+                    print(f"[prices] {symbol}: ignoring a dividend of {amount:g} on {day}, the price did not react")
+                    continue
+            if (day, kind) not in have:
+                db.add(CorporateAction(symbol=symbol, day=day, kind=kind, amount=amount, source="yahoo"))
+            elif have[day, kind].source != "manual":
+                have[day, kind].amount = amount
+
+
+def _store_manual(db):
+    for symbol, rows in manual_prices().items():
+        _store(db, symbol, rows)
+        _store_currency(db, symbol, fetch_history(symbol)[0])
+    for symbol, day, kind, amount in MANUAL_ACTIONS:
+        a = db.query(CorporateAction).filter_by(symbol=symbol, day=day, kind=kind).first()
+        if not a:
+            a = CorporateAction(symbol=symbol, day=day, kind=kind)
+            db.add(a)
+        a.amount, a.source = amount, "manual"
+    for symbol, first in RELIABLE_FROM.items():
+        db.query(Price).filter(Price.symbol == symbol, Price.day < first).delete()
+    for symbol, last in RELIABLE_UNTIL.items():
+        db.query(Price).filter(Price.symbol == symbol, Price.day > last).delete()
+    db.commit()
+
+
+def _store_currency(db, symbol, meta):
+    if (meta or {}).get("currency") and not symbol.endswith("=X"):
+        db.merge(SymbolCurrency(symbol=symbol, currency=meta["currency"]))
+
+
+def _save_history(db, symbol, start, full_start, rows, events):
+    """Store what was fetched from `start`. Yahoo recalculates all history at a split, so a
+    split we have not seen means everything from `full_start` is fetched again and replaced."""
+    stored = db.query(func.min(Price.day)).filter(Price.symbol == symbol).scalar()
+    seen = {d for (d,) in db.query(CorporateAction.day).filter_by(symbol=symbol, kind="split")}
+    if stored and any(day not in seen and day > stored for day, _ in events["split"]):
+        full_start = min(full_start, date.fromisoformat(stored))
+        if start > full_start:
+            _, rows, events = fetch_history(symbol, full_start)
+        if not rows or date.fromisoformat(rows[0][0]) > date.fromisoformat(stored) + timedelta(days=10):
+            print(f"[prices] {symbol}: split, but the full history could not be fetched - trying again next time")
+            return
+        db.query(Price).filter(Price.symbol == symbol).delete()
+        db.query(CorporateAction).filter(CorporateAction.symbol == symbol, CorporateAction.source != "manual").delete()
+        db.flush()
+        db.expire_all()
+        print(f"[prices] {symbol}: split, all prices replaced")
+    _store(db, symbol, rows)
+    _store_actions(db, symbol, rows, events)
+
+
+def update_prices(recheck=False, verbose=True, only=None, refetch=False):
+    """Resolve symbols and top up prices. `only`: just fetch prices for these symbols.
+    `refetch`: from the first mention instead of the last stored day."""
     init_db()
     db = SessionLocal()
     try:
@@ -358,6 +473,7 @@ def update_prices(recheck=False, verbose=True, only=None):
         now = utcnow()
         found = suggested = 0
         index = None
+        _store_manual(db)
         if not only:
             from . import universe
             try:
@@ -395,36 +511,55 @@ def update_prices(recheck=False, verbose=True, only=None):
             if c.id in firsts and firsts[c.id]:
                 start = firsts[c.id].date() - timedelta(days=7)
                 need[c.yahoo_symbol] = min(need.get(c.yahoo_symbol, start), start)
+        shares = len(need)
         if need:
             earliest = min(need.values())
-            for sym in {benchmark_for(s) for s in need}:
-                need[sym] = min(need.get(sym, earliest), earliest)
+            for index in INDICES.values():
+                need[index.symbol] = min(need.get(index.symbol, earliest), earliest)
 
         # work out each symbol's start here, fetch from Yahoo a few at a time, store here
         # (the database stays on this thread)
         spans = dict(db.query(Price.symbol, func.min(Price.day)).group_by(Price.symbol).all())
         lasts = dict(db.query(Price.symbol, func.max(Price.day)).group_by(Price.symbol).all())
-        jobs = []
-        for sym, start in sorted(need.items()):
-            first, last = spans.get(sym), lasts.get(sym)
-            if last and first and first <= start.isoformat():
-                start = date.fromisoformat(last) - timedelta(days=5)   # just top up
-            jobs.append((sym, start))
 
         def fetch(job):
             sym, start = job
             time.sleep(0.1)
-            return sym, fetch_chart(sym, start)[1]
+            return sym, start, *fetch_history(sym, start)
 
         from concurrent.futures import ThreadPoolExecutor
         from tqdm import tqdm
-        with ThreadPoolExecutor(max_workers=8) as pool:
-            for sym, rows in tqdm(pool.map(fetch, jobs), total=len(jobs), desc="Share prices",
-                                  disable=not verbose or not jobs):
-                _store(db, sym, rows)
-                db.commit()
+
+        def fetch_all(need, desc):
+            jobs = []
+            for sym, start in sorted(need.items()):
+                if sym.endswith(".NGM"):        # from manual_prices.csv, already stored
+                    continue
+                first, last = spans.get(sym), lasts.get(sym)
+                if last and first and first <= start.isoformat() and not refetch:
+                    start = date.fromisoformat(last) - timedelta(days=5)   # just top up
+                jobs.append((sym, start))
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                for sym, start, meta, rows, events in tqdm(pool.map(fetch, jobs), total=len(jobs), desc=desc,
+                                                           disable=not verbose or not jobs):
+                    if not rows:
+                        print(f"[prices] {sym}: nothing from Yahoo")
+                    _store_currency(db, sym, meta)
+                    _save_history(db, sym, start, need[sym], rows, events)
+                    db.commit()
+
+        fetch_all(need, "Share prices")
+        # exchange rates to SEK, for the currencies the shares and indices turned out to be in
+        currencies = dict(db.query(SymbolCurrency.symbol, SymbolCurrency.currency).all())
+        rates = {fx_symbol(currencies[s]) for s in need if s in currencies} - {None}
+        fetch_all({s: earliest for s in rates}, "Exchange rates")
+        from .bids import suggest_bids
+        new_bids = suggest_bids(db, only)
+        db.commit()
         if verbose:
-            print(f"[prices] {found} new symbol(s), prices updated for {len(need)} symbol(s)")
+            print(f"[prices] {found} new symbol(s), prices updated for {shares} symbol(s)")
+            if new_bids:
+                print(f"[prices] {len(new_bids)} suspected takeover bid(s) to review under Bolag -> Bud")
     finally:
         db.close()
 
@@ -487,10 +622,11 @@ def _rename(c, name):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="Update share prices for the track record")
     ap.add_argument("--recheck", action="store_true", help="retry companies where no symbol was found")
+    ap.add_argument("--refetch", action="store_true", help="fetch all prices and dividends again from the start")
     ap.add_argument("--set", nargs=2, metavar=("COMPANY_ID", "SYMBOL"), help="set a Yahoo symbol by hand")
     ap.add_argument("--name", help="with --set: also rename the company (the old name is kept as an alias)")
     a = ap.parse_args()
     if a.set:
         set_symbol(int(a.set[0]), a.set[1], a.name)
     else:
-        update_prices(recheck=a.recheck)
+        update_prices(recheck=a.recheck, refetch=a.refetch)

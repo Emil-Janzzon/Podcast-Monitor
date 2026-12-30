@@ -20,6 +20,8 @@ from app import webdata as wd  # noqa: E402
 
 app = Flask(__name__, template_folder="templates", static_folder="static")
 PERIODS = [(7, "7 dagar"), (14, "14 dagar"), (30, "30 dagar"), (90, "90 dagar"), (365, "12 mån"), (0, "Allt")]
+TRACK_PERIODS = [(7, "Senaste 7 dagarna"), (14, "Senaste 14 dagarna"), (30, "Senaste 30 dagarna"),
+                 (90, "Senaste 3 månaderna"), (182, "Senaste 6 månaderna"), (365, "Senaste 12 månaderna"), (0, "Allt")]
 AVATAR_COLORS = ["#c96f4a", "#6b8f5e", "#5b78a8", "#a0794b", "#8a6aa8", "#4f9a8c", "#b0596a", "#7d8b3c"]
 
 
@@ -57,6 +59,11 @@ def highlight(text, q):
         return escape(text)
     pat = re.compile(re.escape(str(escape(q))), re.IGNORECASE)
     return Markup(pat.sub(lambda m: f"<mark>{m.group(0)}</mark>", str(escape(text))))
+
+
+@app.template_filter("price")
+def price_format(v):
+    return "–" if v is None else f"{v:.4f}" if v < 1 else f"{v:.2f}"
 
 
 @app.context_processor
@@ -220,6 +227,40 @@ def symbols():
     return render_template("symbols.html", d=wd.symbol_review(db()), msg=request.args.get("msg"))
 
 
+@app.route("/bolag/bud", methods=["GET", "POST"])
+def bids():
+    """Takeover bids: suspected ones to confirm or reject, and bids added by hand."""
+    from app.bids import save_bid
+    from app.db import SessionLocal, Bid, Company
+    s = SessionLocal()
+    try:
+        if request.method == "POST":
+            act, msg, ok = request.form.get("action"), None, 1
+            bid = s.get(Bid, _form_int("bid")) if _form_int("bid") else None
+            values = {k: request.form.get(k) for k in ("day", "end", "price", "source")}
+            try:
+                if act == "add":
+                    b = save_bid(s, company_id=_form_int("company"), status="confirmed", **values)
+                    msg = f"Bud på {s.get(Company, b.company_id).name} {b.bid_day} är inlagt."
+                elif bid and act in ("confirm", "save"):
+                    save_bid(s, bid, status="confirmed" if act == "confirm" else None, **values)
+                    msg = f"Budet på {s.get(Company, bid.company_id).name} är {'bekräftat' if act == 'confirm' else 'ändrat'}."
+                elif bid and act in ("reject", "undo"):
+                    bid.status = "rejected" if act == "reject" else "suspected"
+                    msg = "Avvisat. Det föreslås inte igen." if act == "reject" else "Ångrat. Budet ligger bland de misstänkta igen."
+                s.commit()
+            except ValueError as e:
+                s.rollback()
+                msg, ok = str(e), 0
+            return redirect(url_for("bids", msg=msg, ok=ok))
+        everything = [{"id": c.id, "name": c.name, "ticker": c.ticker}
+                      for c in s.query(Company).order_by(Company.name).all()]
+    finally:
+        s.close()
+    return render_template("bids.html", d=wd.bid_review(db()), companies=everything,
+                           msg=request.args.get("msg"), ok=_int("ok", 1))
+
+
 def _form_int(name):
     try:
         return int(request.form.get(name))
@@ -229,10 +270,19 @@ def _form_int(name):
 
 @app.route("/track")
 def track():
-    days = _int("days", 0)
+    days = _int("days", 0)          # how old the opinions may be
+    if days not in dict(TRACK_PERIODS):
+        days = 0
     conv = _int("conv")
-    data = wd.track_record(db(), days or None, _int("podcast"), conv)
-    return render_template("track.html", d=data, days=days, conv=conv, podcast=_int("podcast"),
+    horizon = _int("horizon", 0)    # how long after each opinion to measure, 0 = until today
+    if horizon not in wd.HORIZONS:
+        horizon = 0
+    index = request.args.get("index")
+    if index not in wd.INDICES:
+        index = None                # automatic
+    data = wd.track_record(db(), days or None, _int("podcast"), conv, horizon, index)
+    return render_template("track.html", d=data, days=days, conviction=conv, podcast=_int("podcast"),
+                           horizon=horizon, HORIZONS=wd.HORIZONS, TRACK_PERIODS=TRACK_PERIODS, index=index, INDICES=wd.INDICES,
                            podcasts=wd.podcasts(db()), CONV=wd.CONV_LABEL)
 
 

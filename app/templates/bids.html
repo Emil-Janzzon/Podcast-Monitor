@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% from "macros.html" import section, verdict with context %}
+{% block title %}Bud{% endblock %}
+
+{% macro fields(b) -%}
+<span class="muted small">Bud från</span> <input name="day" type="date" value="{{ b.bid_day }}" title="Första handelsdagen då budet syns i kursen" required>
+<span class="muted small">till</span> <input name="end" type="date" value="{{ b.end_day or '' }}" title="Slutdatum: dagen då budet drogs tillbaka, föll eller avslutades medan aktien handlas vidare. Tomt annars">
+<input name="price" value="{{ b.bid_price if b.bid_price is not none else '' }}" placeholder="Budpris" size="7">
+<input name="source" value="{{ b.source or '' }}" placeholder="Källa (valfritt)" size="18">
+{%- endmacro %}
+
+{% macro bid_table(rows, buttons) -%}
+<div class="panel">
+<table class="ctable"><tbody>
+{% for b in rows %}
+  <tr class="static">
+    <td class="sym-company">
+      <a href="{{ url_for('company_page', company_id=b.company_id) }}"><b>{{ b.name }}</b></a> <span class="ticker">{{ b.symbol or '–' }}</span>
+      <div class="muted small hint">{% if b.jump is not none %}{{ b.before_label }}: {{ b.before|price }} → {{ b.after_label }}: {{ b.after|price }} ({{ pct(b.jump) }}). {% endif %}{% if b.latest %}Senast {{ b.latest_label }}: {{ b.latest|price }}.{% endif %}
+        {% if b.note %}<br>{{ b.note }}.{% endif %}
+        <br>Åsikter före budet: {{ b.n_before }}, efter: {{ b.n_after }}.
+        {% if b.source and b.source.startswith(('http://', 'https://')) %}<br><a href="{{ b.source }}" rel="noreferrer" target="_blank">Källa</a>{% endif %}</div>
+    </td>
+    <td>
+      <form method="post" class="sym-row">
+        <input type="hidden" name="bid" value="{{ b.id }}">
+        {{ fields(b) }}
+        <span class="sym-actions">{% for action, label, main in buttons %}<button name="action" value="{{ action }}"{% if not main %} class="ghost" formnovalidate{% endif %}>{{ label }}</button>{% endfor %}</span>
+      </form>
+      {% for t in b.talk %}<div class="muted small">{{ t.date_label }} · {{ t.podcast }}: {{ t.text }}</div>{% endfor %}
+    </td>
+  </tr>
+{% endfor %}
+</tbody></table>
+</div>
+{%- endmacro %}
+
+{% block content %}
+<a class="back" href="{{ url_for('company_list') }}">← Bolag</a>
+<div class="hero"><div><h1>Bud</h1>
+  <p class="muted">När ett bud har kommit handlar aktien om affären går igenom, inte om bolaget är bra. Åsikter efter budet räknas därför
+    inte i track recordet, utan visas för sig som "Budcase". Åsikter före budet räknas som vanligt, med hela budpremien.
+    Bara bud som du har bekräftat påverkar siffrorna. Datumet är första handelsdagen då budet syns i kursen. Fyll i ett slutdatum bara om budet drogs tillbaka, föll eller avslutades medan aktien handlas vidare.</p></div></div>
+{% if msg %}<p class="notice {{ 'ok' if ok }}">{{ msg }}</p>{% endif %}
+
+{{ section("Misstänkta bud (" ~ d.suspected|length ~ ")") }}
+{% if d.suspected %}
+<p class="muted small">Kursen hoppade och stod sedan nästan still, eller slutade handlas. Det kan också vara en rapport eller en aktie som sällan handlas, så kontrollera innan du bekräftar.</p>
+{{ bid_table(d.suspected, [('confirm', 'Bekräfta', true), ('reject', 'Avvisa', false)]) }}
+{% else %}
+<p class="notice ok">Inga misstänkta bud att granska.</p>
+{% endif %}
+
+{% if d.confirmed %}
+<div class="section-row">{{ section("Bekräftade bud (" ~ d.confirmed|length ~ ")") }}</div>
+{{ bid_table(d.confirmed, [('save', 'Spara ändring', true), ('undo', 'Ångra', false)]) }}
+{% endif %}
+
+<div class="section-row">{{ section("Lägg in ett bud för hand") }}</div>
+<form method="post" class="filters bar">
+  <input type="hidden" name="action" value="add">
+  <select name="company" required><option value="">Bolag…</option>
+    {% for c in companies %}<option value="{{ c.id }}">{{ c.name }}{% if c.ticker %} ({{ c.ticker }}){% endif %}</option>{% endfor %}</select>
+  {{ fields({}) }}
+  <button>Lägg in som bekräftat</button>
+</form>
+
+{% if d.rejected %}
+<details class="shownotes">
+  <summary>Avvisade ({{ d.rejected|length }}) – föreslås inte igen</summary>
+  {{ bid_table(d.rejected, [('undo', 'Ångra', false)]) }}
+</details>
+{% endif %}
+{% endblock %}
