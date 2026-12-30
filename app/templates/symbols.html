@@ -41,7 +41,7 @@
     <td>
       {% for s in c.suggestions %}
       <div class="sym-row">
-        <span class="ticker">{{ s.symbol }}</span> {{ s.name }} <span class="muted small">{{ s.exchange }} · {{ s.score|round|int }} % lika</span>
+        <span class="ticker">{{ s.symbol }}</span> {{ s.name }} <span class="muted small">{{ {'STO':'Stockholm','OSL':'Oslo','CPH':'Köpenhamn','HEL':'Helsingfors','NGM':'Nasdaq USA','NMS':'Nasdaq USA','NCM':'Nasdaq USA','NYQ':'New York','ASE':'New York','PCX':'New York','GER':'Tyskland','LSE':'London','PAR':'Paris','AMS':'Amsterdam','TOR':'Toronto','VAN':'Toronto','JPX':'Tokyo','SAO':'São Paulo'}.get(s.exchange, s.exchange) }} · {{ s.score|round|int }} % lika</span>
         <span class="sym-actions">
           <form method="post" class="inline-form"><input type="hidden" name="action" value="accept"><input type="hidden" name="sid" value="{{ s.id }}"><button>Rätt</button></form>
           <form method="post" class="inline-form"><input type="hidden" name="action" value="accept"><input type="hidden" name="sid" value="{{ s.id }}"><input type="hidden" name="rename" value="1"><button class="ghost" title="Byt också namn till {{ s.name }}">Rätt + byt namn</button></form>

@@ -26,7 +26,7 @@ from pathlib import Path
 
 import httpx
 
-from .companies import _fold
+from .companies import _fold, _region, norm_name
 from .config import PROJECT_ROOT
 from .db import SessionLocal, init_db, Company, Ticker, SymbolSuggestion, utcnow
 
@@ -51,9 +51,15 @@ LEGAL = {"inc", "ltd", "corp", "corporation", "plc", "ab", "publ", "asa", "as", 
 
 AUTO_MIN = 100      # only an exact (folded) name match is used without asking
 # close matches from this score are suggested; a Nordic podcast mostly means Nordic shares
-SUGGEST_MIN_BY_TIER = {0: 72, 1: 80, 2: 88}
+SUGGEST_MIN_BY_TIER = {0: 72, 1: 85, 2: 88}
 UNLISTED_MIN = 95   # for companies the analysis called unlisted
 HEADERS = {"User-Agent": "Mozilla/5.0"}
+
+
+def same_start(a, b):
+    """Same first letter; c, k and q sound alike ('Kompass' ~ 'Compass')."""
+    a, b = (("k" if x[:1] in "ckq" else x[:1]) for x in (a, b))
+    return a == b
 
 
 def core(name):
@@ -160,9 +166,10 @@ class Index:
                 return self._best(hit)[0]
         return None
 
-    def close(self, names, limit=3):
+    def close(self, names, limit=3, nordic_only=False):
         """[(Ticker, score)] for names that are close but not equal ('minsona' ~ 'midsona',
-        'bim object' ~ 'bimobject', 'noba' ~ 'noba bank')."""
+        'bim object' ~ 'bimobject', 'noba' ~ 'noba bank'). Outside the Nordics the first
+        letter must match too: 'gomero' is not 'omeros'."""
         from rapidfuzz import fuzz, process
         found = {}
         for n in names:
@@ -182,7 +189,10 @@ class Index:
                 first_ok = (fuzz.ratio(qwords[0], norm.split()[0]) >= 70
                             or n_sq.startswith(q_sq[:4]) or q_sq.startswith(n_sq[:4]))
                 t = self._best(self.by_norm[norm])[0]
-                need = SUGGEST_MIN_BY_TIER.get(TIER.get(t.exchange, 9), 101)
+                tier = TIER.get(t.exchange, 9)
+                if tier > 0 and (nordic_only or not same_start(q_sq, n_sq)):
+                    continue
+                need = SUGGEST_MIN_BY_TIER.get(tier, 101)
                 if first_ok and score >= need:
                     found[t.symbol] = max(found.get(t.symbol, (0, t))[0], score), t
         out = sorted(((t, sc) for sc, t in found.values()), key=lambda x: (-x[1], TIER.get(x[0].exchange, 9)))
@@ -213,7 +223,8 @@ def suggest(db, index, company):
     if not index:
         return 0
     names = _names(company)
-    hits = index.close(names)
+    # a podcast that named a Nordic exchange does not mean a look-alike in New York
+    hits = index.close(names, nordic_only=_region(company.exchange) == "nordic")
     t = index.exact(names)
     if t and t.symbol not in {h.symbol for h, _ in hits}:
         hits.insert(0, (t, 100.0))           # exact, but the company was thought to be unlisted
@@ -273,6 +284,37 @@ def display_name(name):
         name = short
 
 
+def remember_name(db, symbol, full_name):
+    """Keep the full name as an alias ('Corem' also answers to 'Corem Property Group')."""
+    import json
+    db.flush()
+    c = db.query(Company).filter(Company.yahoo_symbol == symbol).first()
+    if not c or not full_name or db.query(Company).filter(Company.name == full_name).first():
+        return
+    aliases = json.loads(c.aliases_json or "[]")
+    if norm_name(full_name) not in {norm_name(n) for n in [c.name, *aliases]}:
+        c.aliases_json = json.dumps([*aliases, full_name], ensure_ascii=False)
+
+
+def clean_suggestions(db):
+    """Remove pending suggestions that no longer apply: the company is gone or has a symbol,
+    or today's rules would not suggest them. Returns the removed rows."""
+    index, gone = Index(db), []
+    if not index:
+        return gone
+    for s in db.query(SymbolSuggestion).filter_by(status="pending").all():
+        c = db.get(Company, s.company_id)
+        if c and c.yahoo_symbol in (None, "-"):
+            names = _names(c)
+            t = index.exact(names)
+            ok = {h.symbol for h, _ in index.close(names, 15, _region(c.exchange) == "nordic")}
+            if s.symbol in ok or (t and t.symbol == s.symbol):
+                continue
+        gone.append((s.company_id, c.name if c else None, s.symbol, s.name))
+        db.delete(s)
+    return gone
+
+
 def accept(db, suggestion_id, rename=False):
     from .prices import apply_symbol
     s = db.get(SymbolSuggestion, suggestion_id)
@@ -280,9 +322,12 @@ def accept(db, suggestion_id, rename=False):
     # a company that already has the symbol keeps its own name
     taken = db.query(Company).filter(Company.yahoo_symbol == s.symbol, Company.id != company.id).first()
     msg = apply_symbol(db, company, s.symbol, display_name(s.name) if rename and not taken else None)
+    if not rename:
+        remember_name(db, s.symbol, display_name(s.name))
     s.status = "accepted"
     for other in db.query(SymbolSuggestion).filter_by(company_id=s.company_id, status="pending"):
-        other.status = "rejected"
+        if other.id != s.id:            # this session does not autoflush: `s` still reads as pending
+            other.status = "rejected"
     return msg, s.symbol
 
 
