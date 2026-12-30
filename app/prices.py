@@ -21,7 +21,7 @@ import httpx
 from sqlalchemy import func
 
 from .companies import base_ticker, norm_name, _fold
-from .db import SessionLocal, init_db, Company, EpisodeCompanyMention, Episode, Price, CorporateAction, SymbolCurrency, utcnow
+from .db import SessionLocal, init_db, Company, EpisodeCompanyMention, Episode, Price, CorporateAction, SymbolCurrency, SymbolSuggestion, utcnow
 from .indices import INDICES, NORDIC_SUFFIXES, fx_symbol
 
 CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{}"
@@ -490,8 +490,13 @@ def update_prices(recheck=False, verbose=True, only=None, refetch=False):
                 name = c.name
                 sym = universe.auto_symbol(index, c) or resolve_symbol(c)
                 if sym:
-                    msg = apply_symbol(db, c, sym)          # merges if another company has it
-                    found += 1
+                    try:
+                        msg, _ = apply_symbol(db, c, sym)       # merges if the list already has the company
+                        found += 1
+                    except ValueError as e:                 # unclear which company: leave it for the review page
+                        c.yahoo_symbol = NONE
+                        c.price_checked_at = now
+                        msg = f"{name}: {e}"
                 else:
                     c.yahoo_symbol = NONE
                     c.price_checked_at = now
@@ -564,29 +569,72 @@ def update_prices(recheck=False, verbose=True, only=None, refetch=False):
         db.close()
 
 
+def _split_symbol(symbol):
+    """'CORE-A.ST' -> ('CORE', 'ST'): the same for every share class of a company."""
+    root, _, suffix = symbol.rpartition(".") if "." in symbol else (symbol, "", "")
+    return base_ticker(root), suffix
+
+
+def _same_company(db, c, symbol, name):
+    """The other company that `c` turns out to be: another share class of `symbol`, or a
+    company already called `name`. None if there is none; ValueError if it is unclear."""
+    import json
+    share, wanted = _split_symbol(symbol), norm_name(name)
+    found = []
+    for other in db.query(Company).filter(Company.id != c.id).order_by(Company.id):
+        has = other.yahoo_symbol if other.yahoo_symbol != NONE else None
+        same_share = bool(has) and _split_symbol(has) == share
+        names = [other.name, *json.loads(other.aliases_json or "[]")]
+        if same_share or wanted and wanted in {norm_name(n) for n in names}:
+            found.append((other, has, same_share))
+    if len(found) > 1:
+        raise ValueError("Flera bolag i listan passar: " + ", ".join(f"{o.name} ({has or 'utan kurs'})" for o, has, _ in found)
+                         + ". Inget är ändrat. Slå ihop rätt bolag under Bolag -> Dubletter.")
+    if not found:
+        return None
+    other, has, same_share = found[0]
+    if has and not same_share:
+        raise ValueError(f"{other.name} finns redan i listan med kursen {has}. Inget är ändrat. "
+                         "Kontrollera symbolen, eller slå ihop bolagen under Bolag -> Dubletter.")
+    return other
+
+
 def apply_symbol(db, c, symbol, name=None):
-    """Give company `c` a Yahoo symbol: merge it into the company that already has the
-    symbol (a misheard duplicate), or set it and mark the company listed. Returns a
-    message; raises ValueError if Yahoo has no prices for the symbol."""
+    """Give company `c` a Yahoo symbol. If the list already has the company (same symbol,
+    another share class, or the same name) `c` is merged into it, and a symbol it already
+    has is kept. Returns (message, the company that is left); raises ValueError, with
+    nothing changed, if Yahoo has no prices or it is unclear which company it is."""
     from .companies import merge
     meta, rows = fetch_chart(symbol)
     if not rows:
         raise ValueError(f"Yahoo has no prices for {symbol} - check the symbol (e.g. ABC-B.ST, ABC.OL, ABC)")
     yname = (meta or {}).get("longName") or (meta or {}).get("shortName") or "?"
     owner = db.query(Company).filter(Company.yahoo_symbol == symbol, Company.id != c.id).first()
-    if owner:
+    keep = owner or _same_company(db, c, symbol, name)
+    if keep:
         old = c.name
-        merge(db, owner, c)
-        if name:
-            _rename(owner, name)
-        return f"{old} merged into #{owner.id} {owner.name} ({symbol}, Yahoo: {yname})"
+        db.query(SymbolSuggestion).filter_by(company_id=c.id, status="pending").delete()
+        merge(db, keep, c)
+        if keep.yahoo_symbol in (None, NONE):
+            _set_symbol(keep, symbol)
+        note = ""
+        if owner and name and name != owner.name:
+            if db.query(Company).filter(Company.name == name, Company.id != owner.id).first():
+                note = f". Namnet {name} används redan av ett annat bolag, så namnet ändrades inte"
+            else:
+                _rename(owner, name)
+        return f"{old} slogs ihop med {keep.name} ({keep.yahoo_symbol}){note}", keep
+    _set_symbol(c, symbol)
+    if name:
+        _rename(c, name)
+    return f"#{c.id} {c.name} -> {symbol} (Yahoo: {yname})", c
+
+
+def _set_symbol(c, symbol):
     c.yahoo_symbol = symbol
     c.listed = True
     c.price_checked_at = utcnow()
     fix_ticker(c, symbol)
-    if name:
-        _rename(c, name)
-    return f"#{c.id} {c.name} -> {symbol} (Yahoo: {yname})"
 
 
 def set_symbol(company_id, symbol, name=None):
@@ -598,10 +646,12 @@ def set_symbol(company_id, symbol, name=None):
         if not c:
             raise SystemExit("no such company")
         try:
-            print(apply_symbol(db, c, symbol, name))
+            msg, kept = apply_symbol(db, c, symbol, name)
         except ValueError as e:
             raise SystemExit(str(e))
+        symbol = kept.yahoo_symbol          # a merged company keeps the symbol it had
         db.commit()
+        print(msg)
     finally:
         db.close()
     update_prices(verbose=False, only={symbol})

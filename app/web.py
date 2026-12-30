@@ -192,13 +192,14 @@ def duplicates():
 @app.route("/bolag/symboler", methods=["GET", "POST"])
 def symbols():
     """Share price symbols: suggestions to accept or reject, and companies still missing one."""
+    from sqlalchemy.exc import IntegrityError
     from app import universe
     from app.db import SessionLocal
     from app.prices import apply_symbol, update_prices
     s = SessionLocal()
     try:
         if request.method == "POST":
-            act, msg, fetch = request.form.get("action"), None, None
+            act, msg, fetch, ok = request.form.get("action"), None, None, 1
             try:
                 if act == "accept":
                     msg, fetch = universe.accept(s, _form_int("sid"), rename=bool(request.form.get("rename")))
@@ -211,20 +212,26 @@ def symbols():
                     from app.db import Company
                     sym = (request.form.get("symbol") or "").strip().upper()
                     c = s.get(Company, _form_int("cid"))
-                    if c and sym:
-                        msg = apply_symbol(s, c, sym, (request.form.get("name") or "").strip() or None)
-                        fetch = sym
+                    if not c:
+                        raise ValueError("Bolaget finns inte längre. Ladda om sidan.")
+                    if sym:
+                        msg, kept = apply_symbol(s, c, sym, (request.form.get("name") or "").strip() or None)
+                        fetch = kept.yahoo_symbol
                 s.commit()
             except ValueError as e:
                 s.rollback()
-                msg = str(e)
+                msg, fetch, ok = str(e), None, 0
+            except IntegrityError:
+                s.rollback()
+                msg, fetch, ok = "Det gick inte att spara: namnet används redan av ett annat bolag. Inget är ändrat.", None, 0
             s.close()
             if fetch:
                 update_prices(verbose=False, only={fetch})
-            return redirect(url_for("symbols", msg=msg))
+            return redirect(url_for("symbols", msg=msg, ok=ok))
     finally:
         s.close()
-    return render_template("symbols.html", d=wd.symbol_review(db()), msg=request.args.get("msg"))
+    return render_template("symbols.html", d=wd.symbol_review(db()), msg=request.args.get("msg"),
+                           ok=_int("ok", 1))
 
 
 @app.route("/bolag/bud", methods=["GET", "POST"])

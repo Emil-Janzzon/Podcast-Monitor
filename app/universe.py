@@ -315,28 +315,42 @@ def clean_suggestions(db):
     return gone
 
 
-def accept(db, suggestion_id, rename=False):
-    from .prices import apply_symbol
+def _suggestion(db, suggestion_id):
     s = db.get(SymbolSuggestion, suggestion_id)
+    if not s or not db.get(Company, s.company_id):
+        raise ValueError("Förslaget finns inte längre. Ladda om sidan.")
+    return s
+
+
+def accept(db, suggestion_id, rename=False):
+    """Returns (message, the symbol the company ended up with)."""
+    from .prices import apply_symbol
+    s = _suggestion(db, suggestion_id)
     company = db.get(Company, s.company_id)
+    company_id, symbol, full_name = company.id, s.symbol, display_name(s.name)
     # a company that already has the symbol keeps its own name
-    taken = db.query(Company).filter(Company.yahoo_symbol == s.symbol, Company.id != company.id).first()
-    msg = apply_symbol(db, company, s.symbol, display_name(s.name) if rename and not taken else None)
+    taken = db.query(Company).filter(Company.yahoo_symbol == symbol, Company.id != company_id).first()
+    msg, kept = apply_symbol(db, company, symbol, full_name if rename and not taken else None)
+    if kept.id != company_id:               # merged: its suggestions are gone with it
+        remember_name(db, kept.yahoo_symbol, full_name)
+        return msg, kept.yahoo_symbol
     if not rename:
-        remember_name(db, s.symbol, display_name(s.name))
+        remember_name(db, symbol, full_name)
     s.status = "accepted"
-    for other in db.query(SymbolSuggestion).filter_by(company_id=s.company_id, status="pending"):
+    for other in db.query(SymbolSuggestion).filter_by(company_id=company_id, status="pending"):
         if other.id != s.id:            # this session does not autoflush: `s` still reads as pending
             other.status = "rejected"
-    return msg, s.symbol
+    return msg, symbol
 
 
 def reject(db, suggestion_id):
-    db.get(SymbolSuggestion, suggestion_id).status = "rejected"
+    _suggestion(db, suggestion_id).status = "rejected"
 
 
 def mark_unlisted(db, company_id):
     c = db.get(Company, company_id)
+    if not c:
+        raise ValueError("Bolaget finns inte längre. Ladda om sidan.")
     c.listed = False
     c.yahoo_symbol = "-"
     c.price_checked_at = utcnow()

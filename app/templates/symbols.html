@@ -29,7 +29,7 @@
   <p class="muted">Bolag som saknar aktiekurs, och därför inte syns i track recordet. Förslagen kommer från en lista över
     noterade bolag och kan vara felhörda namn ("Minsona" → Midsona). Symbolen är den i Yahoo-adressen:
     finance.yahoo.com/quote/<b>WSG.ST</b>. Finns symbolen redan hos ett annat bolag slås de ihop.</p></div></div>
-{% if msg %}<p class="notice {{ 'ok' if not msg.startswith('Yahoo has no') }}">{{ msg }}</p>{% endif %}
+{% if msg %}<p class="notice {{ 'ok' if ok }}">{{ msg }}</p>{% endif %}
 
 {{ section("Förslag att granska (" ~ d.suggested|length ~ " bolag)") }}
 {% if d.suggested %}
